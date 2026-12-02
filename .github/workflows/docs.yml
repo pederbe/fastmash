@@ -27,6 +27,12 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/cargo-download-cache
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/npm-downloads/_cacache
+          key: npm-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-downloads-${{ runner.os }}-${{ runner.arch }}-
       - name: Public reference check
         run: |
           python3 -B -m unittest discover -s scripts -p 'test_check_public_references.py'
@@ -36,6 +42,9 @@ jobs:
       # The deploy build: pinned mdBook, committed diagram renders (a missing
       # or unused render fails), landing page and install.sh at the root.
       - run: bash scripts/build_site.sh --cloudflare
+        env:
+          NPM_CONFIG_CACHE: ${{ runner.temp }}/npm-downloads
+          NPM_CONFIG_LOGLEVEL: http
       - name: Check website and demo rendering
         if: inputs.browser || github.event_name == 'workflow_dispatch'
         env:

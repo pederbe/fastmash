@@ -85,6 +85,7 @@ jobs:
               - '.github/workflows/homebrew.yml'
               - 'packaging/homebrew/**'
             binstall:
+              - '.github/actions/cargo-download-cache/action.yml'
               - '.github/workflows/cargo-binstall.yml'
             locale:
               - '.github/workflows/locale-reference.yml'
@@ -128,6 +129,8 @@ jobs:
         with:
           toolchain: stable
           components: rustfmt, clippy
+      - uses: ./.github/actions/cargo-download-cache
+        if: needs.changes.outputs.configuration == 'true' || needs.changes.outputs.application != 'false' || needs.changes.outputs.packages != ''
       - uses: kunobi-ninja/kache-action@061011817fd04b0e460f79d6bb3c115b1fc8f029 # v1
         if: needs.changes.outputs.configuration == 'true' || needs.changes.outputs.application != 'false' || needs.changes.outputs.packages != ''
         with:
@@ -177,6 +180,7 @@ jobs:
         with:
           toolchain: stable
           targets: x86_64-unknown-linux-musl
+      - uses: ./.github/actions/cargo-download-cache
       - uses: kunobi-ninja/kache-action@061011817fd04b0e460f79d6bb3c115b1fc8f029 # v1
         with:
           version: v2.1.1
@@ -241,6 +245,7 @@ jobs:
         with:
           toolchain: stable
           components: clippy
+      - uses: ./.github/actions/cargo-download-cache
       - uses: kunobi-ninja/kache-action@061011817fd04b0e460f79d6bb3c115b1fc8f029 # v1
         with:
           version: v2.1.1
@@ -281,6 +286,7 @@ jobs:
         with:
           toolchain: stable
           components: clippy
+      - uses: ./.github/actions/cargo-download-cache
       - uses: kunobi-ninja/kache-action@061011817fd04b0e460f79d6bb3c115b1fc8f029 # v1
         with:
           version: v2.1.1

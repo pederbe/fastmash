@@ -24,6 +24,7 @@ jobs:
         with:
           toolchain: stable
           components: rustfmt, clippy
+      - uses: ./.github/actions/cargo-download-cache
       - name: Install repository tools
         run: |
           sudo apt-get update -q

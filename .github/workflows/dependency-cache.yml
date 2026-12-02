@@ -1,0 +1,74 @@
+name: Dependency download cache
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - Cargo.lock
+      - release/publication-test-server/Cargo.lock
+      - tools/icu-exemplars/Cargo.lock
+      - package-lock.json
+      - .github/actions/cargo-download-cache/action.yml
+      - .github/workflows/dependency-cache.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cargo:
+    name: Populate Cargo downloads on ${{ matrix.os }}
+    if: github.repository == 'pederbe/fastmash' && github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+      - id: cargo-downloads
+        uses: ./.github/actions/cargo-download-cache
+      - name: Fetch locked crates
+        if: steps.cargo-downloads.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          cargo fetch --locked
+          cargo fetch --locked --manifest-path release/publication-test-server/Cargo.toml
+          cargo fetch --locked --manifest-path tools/icu-exemplars/Cargo.toml
+      - name: Save Cargo downloads
+        if: steps.cargo-downloads.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.cargo-downloads.outputs.cache-path }}
+          key: ${{ steps.cargo-downloads.outputs.cache-key }}
+
+  npm:
+    name: Populate website npm downloads
+    if: github.repository == 'pederbe/fastmash' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: npm-downloads
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/npm-downloads/_cacache
+          key: npm-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-downloads-${{ runner.os }}-${{ runner.arch }}-
+      - name: Fetch locked website dependencies
+        if: steps.npm-downloads.outputs.cache-hit != 'true'
+        env:
+          NPM_CONFIG_CACHE: ${{ runner.temp }}/npm-downloads
+        run: npm ci --ignore-scripts --no-audit --no-fund --loglevel=http
+      - name: Save npm downloads
+        if: steps.npm-downloads.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/npm-downloads/_cacache
+          key: ${{ steps.npm-downloads.outputs.cache-primary-key }}
