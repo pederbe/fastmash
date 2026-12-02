@@ -11,6 +11,18 @@ numerical profile version that introduced it.
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-02
+
+### Dependencies
+
+- Update daily dependencies ([#282](https://github.com/pederbe/fastmash/pull/282))
+- Update dependency hotpath to v0.33.1 ([#286](https://github.com/pederbe/fastmash/pull/286))
+
+### Documentation
+
+- Make landing page speed copy direct ([#284](https://github.com/pederbe/fastmash/pull/284))
+
+
 ## [0.7.2] - 2026-11-24
 
 ### Dependencies
