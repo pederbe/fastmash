@@ -7,12 +7,18 @@ outputs:
   cache-key:
     description: The key for saving archives from the current lockfiles.
     value: ${{ steps.restore.outputs.cache-primary-key }}
+  cache-path:
+    description: The Cargo archive directory used to restore and save.
+    value: ${{ steps.archives.outputs.path }}
 runs:
   using: composite
   steps:
+    - id: archives
+      shell: bash
+      run: printf 'path=%s/registry/cache\n' "${CARGO_HOME:-$HOME/.cargo}" >> "$GITHUB_OUTPUT"
     - id: restore
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ env.CARGO_HOME || '~/.cargo' }}/registry/cache
+        path: ${{ steps.archives.outputs.path }}
         key: cargo-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'release/publication-test-server/Cargo.lock', 'tools/icu-exemplars/Cargo.lock') }}
         restore-keys: cargo-downloads-${{ runner.os }}-${{ runner.arch }}-

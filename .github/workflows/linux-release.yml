@@ -37,11 +37,16 @@ jobs:
       # Train once, then compare two clean builds using that exact compiler profile.
       - name: Build a reproducible Linux executable
         run: |
+          work="$RUNNER_TEMP/weekly-linux"
+          if [ -d "$CARGO_HOME/registry/cache" ]; then
+            mkdir -p "$work/cargo/registry"
+            cp -R "$CARGO_HOME/registry/cache" "$work/cargo/registry/"
+          fi
           bash release/prepare-linux.sh
           mkdir -p out/target/release
-          cp "$RUNNER_TEMP/weekly-linux/out/first/x86_64-unknown-linux-musl/release/fastmash" \
+          cp "$work/out/first/x86_64-unknown-linux-musl/release/fastmash" \
              out/target/release/
-          docker run --rm -v "$PWD:/source:ro" -v "$PWD/out:/out" \
+          docker run --rm -v "$PWD:/source:ro" -v "$PWD/out:/out" -v "$work/cargo:/tmp/cargo" \
             -e CARGO_TARGET_DIR=/out/notices fastmash-weekly-builder bash -c \
             'CARGO_HOME=/tmp/cargo cargo run --locked --release -p fastmash-license-notices --manifest-path /source/Cargo.toml -- --target x86_64-unknown-linux-musl > /out/THIRD-PARTY-LICENSES.md'
       - name: Retain checked compiler training
