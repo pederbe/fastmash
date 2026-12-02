@@ -32,10 +32,13 @@ jobs:
           toolchain: stable
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        id: rust-cache
         with:
           # Native ICU bindings must match this runner's system libraries.
           key: ${{ matrix.os }}
           workspaces: tools/icu-exemplars -> ../../target
+      - uses: ./.github/actions/cargo-download-cache
+        if: steps.rust-cache.outputs.cache-hit != 'true'
       - name: Check safe ICU resource tool and version refusal
         run: |
           cargo fmt --manifest-path tools/icu-exemplars/Cargo.toml --check
