@@ -149,6 +149,11 @@
     ],
     "executionMode": "branch"
   },
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": ["at any time"],
+    "prConcurrentLimit": 2
+  },
   "vulnerabilityAlerts": {
     "vulnerabilityFixStrategy": "highest"
   },
