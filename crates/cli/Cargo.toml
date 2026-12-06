@@ -39,7 +39,7 @@ num-integer = { version = "0.1.47", default-features = false, features = ["i128"
 num-traits = { version = "0.2.19", default-features = false, features = ["i128"] }
 rustc_apfloat = "0.2.3"
 libc = "0.2.191"
-memchr = "2.8.3"
+memchr = "2.8.4"
 # "unstable" only re-exports CollationKeySink, for sort keys that refuse
 # instead of aborting when they cannot grow.
 icu_collator = { version = "2.4.1", features = ["unstable"] }
