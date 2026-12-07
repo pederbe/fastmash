@@ -8,7 +8,7 @@ description = "Development queries of the independent ICU exemplar reference"
 
 [dependencies]
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde_json = "1.0.156"
 # Safe access to the same installed ICU reference used by the retained producer.
 rust_icu_ures = "5.8.0"
 rust_icu_sys = "5.8.0"
