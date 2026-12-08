@@ -11,6 +11,17 @@ numerical profile version that introduced it.
 
 ## [Unreleased]
 
+## [0.7.4] - 2026-12-08
+
+### Dependencies
+
+- Update dependency hotpath to v0.33.2 ([#291](https://github.com/pederbe/fastmash/pull/291))
+- Update icu_collator, release-plz/action, taiki-e/install-action, wrangler ([#294](https://github.com/pederbe/fastmash/pull/294))
+- Update rust crate memchr to 2.8.4 ([#297](https://github.com/pederbe/fastmash/pull/297))
+- Update hotpath, serde_json, taiki-e/install-action ([#298](https://github.com/pederbe/fastmash/pull/298))
+- Update getrandom, serde_json, wrangler ([#299](https://github.com/pederbe/fastmash/pull/299))
+
+
 ## [0.7.3] - 2026-12-02
 
 ### Dependencies

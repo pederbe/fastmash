@@ -244,7 +244,7 @@ dependencies = [
 
 [[package]]
 name = "fastmash"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "astro-float-num",
  "base64",
