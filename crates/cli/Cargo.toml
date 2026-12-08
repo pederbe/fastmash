@@ -69,7 +69,7 @@ rustix = { version = "1.1.6", default-features = false, features = ["std", "rand
 rustix = { version = "1.1.6", default-features = false, features = ["std", "stdio", "fs", "termios"] }
 
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
-getrandom = { version = "0.4.3", default-features = false, features = ["std"] }
+getrandom = { version = "0.4.4", default-features = false, features = ["std"] }
 
 [target.'cfg(unix)'.dependencies]
 sigpipe = "0.1.3"

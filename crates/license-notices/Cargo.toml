@@ -7,7 +7,7 @@ publish = false
 description = "Archive notices for Fastmash's locked normal dependencies"
 
 [dependencies]
-serde_json = "1.0.156"
+serde_json = "1.0.157"
 
 [lints]
 workspace = true
