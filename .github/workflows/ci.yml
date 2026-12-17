@@ -48,7 +48,9 @@ jobs:
           if [ -n "$BASE_SHA" ]; then
             git cat-file -e "$BASE_SHA^{commit}" || git fetch --no-tags --depth=1 origin "$BASE_SHA"
           fi
-          bash .github/scripts/ci-scope.sh "$BASE_SHA" | tee "$GITHUB_OUTPUT"
+          bash .github/scripts/ci-scope.sh "$BASE_SHA" | tee "$RUNNER_TEMP/scope"
+          grep -q '^packages=' "$RUNNER_TEMP/scope"
+          cat "$RUNNER_TEMP/scope" >> "$GITHUB_OUTPUT"
           version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml | head -1)
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
@@ -142,6 +144,12 @@ jobs:
         if: needs.changes.outputs.configuration == 'true' || needs.changes.outputs.application != 'false'
         with:
           tool: git-cliff@2.14.2
+      - name: Check local validation selector
+        run: |
+          bash -n scripts/check.sh
+          rustfmt --edition 2024 --check scripts/check.rs
+          rustc --edition 2024 --test scripts/check.rs -o "$RUNNER_TEMP/check-selector"
+          "$RUNNER_TEMP/check-selector"
       - name: Check release tooling
         if: needs.changes.outputs.configuration == 'true' || needs.changes.outputs.application != 'false'
         run: |
@@ -441,16 +449,39 @@ jobs:
     steps:
       - name: Require passing checks
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-          CHANGES_RESULT: ${{ needs.changes.result }}
-          DOCUMENTATION_RESULT: ${{ needs.documentation.result }}
+          RESULTS: ${{ toJSON(needs) }}
+          EVENT: ${{ github.event_name }}
+          PRIVATE: ${{ github.event.repository.private }}
         run: |
-          test "$CHANGES_RESULT" = success
-          test "$DOCUMENTATION_RESULT" = success
-          test -n "$RESULTS"
-          for result in $RESULTS; do
-            case "$result" in
-              success|skipped) ;;
-              *) echo "A check finished with: $result"; exit 1 ;;
-            esac
-          done
+          jq -e '
+            def flag($key):
+              .changes.outputs[$key] |
+              if . == "true" then true elif . == "false" then false
+              else error("Invalid selector: \($key)") end;
+
+            (env.EVENT == "workflow_dispatch") as $manual |
+            flag("application") as $app |
+            flag("configuration") as $config |
+            (.changes.outputs.packages // "" | split(" ")) as $packages |
+            ($manual or $app or ($packages | length > 0)) as $test |
+            ($manual or $app or $config or ($packages | index("fastmash-corpus-driver") != null)) as $windows |
+            flag("browser") as $browser |
+            flag("release_inputs") as $inputs |
+            ($config and $inputs) as $release |
+            {
+              changes: true, documentation: true,
+              check: ($test or $config), test: $test, licenses: $test,
+              "windows-backend": $windows, "windows-archive": $windows,
+              profiling: ($manual or $app), native: ($manual or $app or $release),
+              "release-linux": ($release and env.PRIVATE == "false"),
+              homebrew: ($manual or flag("homebrew")), locale: ($manual or flag("locale")),
+              "packages-repository": ($manual or flag("packages_repository")),
+              binstall: ($manual or flag("binstall"))
+            } as $selected |
+            if keys != ($selected | keys) then error("Unexpected or missing CI jobs") else . end |
+            to_entries[] | .key as $job |
+            (if $selected[$job] then "success" else "skipped" end) as $expected |
+            if .value.result != $expected then
+              error("\($job): expected \($expected), got \(.value.result)")
+            else true end
+          ' <<< "$RESULTS"

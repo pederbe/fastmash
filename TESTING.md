@@ -15,6 +15,14 @@ flowchart LR
 
 ## Quick start
 
+Run `bash scripts/check.sh` for local checks or add `--plan` to see the
+selection. It compares the working tree with the merge base of HEAD and
+`origin/main` (override with `CHECK_BASE`), including untracked files.
+Without a merge base it runs all checks. Package changes run the application
+suite. Website and tooling checks can run alongside it. Install git-cliff
+for CI tests and lychee for local links. See the browser setup below.
+The workflow tests require jq on Unix. Platform-specific checks still apply.
+
 These checks cover application changes. Documentation-only changes use the
 [website checks](#website-checks). Run from the repository root on Linux
 or WSL2. The native macOS development gate below runs on macOS 15 and 26.
