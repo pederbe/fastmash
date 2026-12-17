@@ -457,7 +457,7 @@ fn required_ci_waits_for_every_job_and_every_pr_workflow() {
         .collect();
     assert_eq!(dependencies, job_names, "CI must wait for every job");
     assert!(gate.contains("    if: always()\n"));
-    assert!(gate.contains("RESULTS: ${{ join(needs.*.result, ' ') }}"));
+    assert!(gate.contains("RESULTS: ${{ toJSON(needs) }}"));
 
     for entry in fs::read_dir(root().join(".github/workflows")).unwrap() {
         let path = entry.unwrap().path();
@@ -470,7 +470,7 @@ fn required_ci_waits_for_every_job_and_every_pr_workflow() {
 
 #[cfg(unix)]
 #[test]
-fn actual_ci_step_rejects_failed_cancelled_or_missing_results() {
+fn required_ci_enforces_selected_jobs() {
     let workflow = workflow();
     let gate = workflow.split_once("\n  ci:\n").unwrap().1;
     let script = gate.split_once("        run: |\n").unwrap().1;
@@ -479,50 +479,106 @@ fn actual_ci_step_rejects_failed_cancelled_or_missing_results() {
         .map(|line| line.strip_prefix("          ").unwrap_or(line))
         .collect::<Vec<_>>()
         .join("\n");
-    for (results, expected) in [
-        ("success success", true),
-        ("success skipped success", true),
-        ("success failure skipped", false),
-        ("success cancelled skipped", false),
-        ("success timed_out", false),
-        ("", false),
-    ] {
+    let jobs = gate
+        .split_once("    needs: [")
+        .unwrap()
+        .1
+        .split_once(']')
+        .unwrap()
+        .0;
+    let run = |event: &str,
+               flags: &str,
+               packages: &str,
+               success: &str,
+               override_result: Option<(&str, &str)>| {
+        let flags = flags.split_whitespace().collect::<BTreeSet<_>>();
+        let mut outputs = "application configuration release_inputs homebrew locale packages_repository binstall browser".split_whitespace().map(|name| {
+            format!(r#""{name}":"{}""#, flags.contains(name))
+        }).collect::<Vec<_>>();
+        outputs.push(format!(r#""packages":"{packages}""#));
+        let outputs = outputs.join(",");
+        let success = success.split_whitespace().collect::<BTreeSet<_>>();
+        let data = jobs
+            .split(", ")
+            .map(|job| {
+                let result = match override_result {
+                    Some((name, result)) if job == name => result,
+                    _ if success.contains(job) => "success",
+                    _ => "skipped",
+                };
+                let values = if job == "changes" { &outputs[..] } else { "" };
+                format!(r#""{job}":{{"result":"{result}","outputs":{{{values}}}}}"#)
+            })
+            .collect::<Vec<_>>()
+            .join(",");
         let output = std::process::Command::new("bash")
             .args(["-ec", &script])
-            .env("RESULTS", results)
-            .env("CHANGES_RESULT", "success")
-            .env("DOCUMENTATION_RESULT", "success")
+            .env("EVENT", event)
+            .env("PRIVATE", "false")
+            .env(
+                "RESULTS",
+                if flags.contains("missing") {
+                    format!("{{{data}}}").replace("\"application\"", "\"unknown\"")
+                } else {
+                    format!("{{{data}}}")
+                },
+            )
             .output()
             .unwrap();
-        assert_eq!(output.status.success(), expected, "results: {results:?}");
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn required_website_check_cannot_be_skipped() {
-    let workflow = workflow();
-    let gate = workflow.split_once("\n  ci:\n").unwrap().1;
-    let script = gate.split_once("        run: |\n").unwrap().1;
-    let script = script
-        .lines()
-        .map(|line| line.strip_prefix("          ").unwrap_or(line))
-        .collect::<Vec<_>>()
-        .join("\n");
-    for (changes, documentation, expected) in [
-        ("success", "success", true),
-        ("success", "skipped", false),
-        ("success", "failure", false),
-        ("success", "cancelled", false),
-        ("skipped", "success", false),
+        output.status.success()
+    };
+    for (flags, success) in [
+        ("", "changes documentation"),
+        (
+            "configuration",
+            "changes documentation check windows-backend windows-archive",
+        ),
+        (
+            "configuration release_inputs",
+            "changes documentation check windows-backend windows-archive native release-linux",
+        ),
+        (
+            "application",
+            "changes documentation check test licenses windows-backend windows-archive profiling native",
+        ),
+        (
+            "homebrew locale packages_repository binstall",
+            "changes documentation homebrew locale packages-repository binstall",
+        ),
     ] {
-        let result = std::process::Command::new("bash")
-            .args(["-ec", &script])
-            .env("RESULTS", "success skipped")
-            .env("CHANGES_RESULT", changes)
-            .env("DOCUMENTATION_RESULT", documentation)
-            .status()
-            .unwrap();
-        assert_eq!(result.success(), expected, "{changes}/{documentation}");
+        assert!(run("pull_request", flags, "", success, None), "{flags}");
+        for job in success.split_whitespace() {
+            assert!(
+                !run("pull_request", flags, "", success, Some((job, "skipped"))),
+                "{job}"
+            );
+        }
     }
+    assert!(!run(
+        "pull_request",
+        "missing",
+        "",
+        "changes documentation",
+        None
+    ));
+    for result in ["failure", "cancelled", "timed_out", ""] {
+        assert!(!run(
+            "pull_request",
+            "",
+            "",
+            "changes documentation",
+            Some(("check", result))
+        ));
+    }
+    let packages = "changes documentation check test licenses";
+    assert!(run("pull_request", "", "fastmash", packages, None));
+    assert!(run(
+        "pull_request",
+        "",
+        "fastmash fastmash-corpus-driver",
+        &format!("{packages} windows-backend windows-archive"),
+        None
+    ));
+    let manual = jobs.replace(", ", " ").replace("release-linux", "");
+    assert!(run("workflow_dispatch", "application", "", &manual, None));
 }
