@@ -5,8 +5,8 @@ tools they use. [CONTRIBUTING.md](CONTRIBUTING.md) is the full guide.
 
 ## Orientation
 
-- Fastmash is a Rust command-line program for Linux x86-64 that implements the
-  GNU datamash command language with faster, portable results.
+- Fastmash implements the GNU datamash command language in Rust for Linux,
+  macOS 15 or later and Windows 11.
 - Read [GLOSSARY.md](GLOSSARY.md) before naming anything. Use its terms in code,
   tests, comments and issues, and avoid the synonyms it lists under _Avoid_.
 - Read [ARCHITECTURE.md](ARCHITECTURE.md) for the crates, the request pipeline
@@ -43,8 +43,10 @@ you could not run. On Windows, use WSL2 with the checkout on the Linux filesyste
    fields, groups or samples. Handle allocation failure as a refusal.
 5. **Measure performance claims.** Do not claim a speedup without
    before-and-after measurements on the same host and build settings.
-6. **No `unsafe` without need.** New `unsafe` code requires a `// SAFETY:`
-   comment and a reason in the pull request.
+6. **Limit unsafe Rust** to audited startup and the two existing GNU Linux
+   allocator calls documented in [CONTRIBUTING.md](CONTRIBUTING.md). Any
+   extension requires a new maintainer decision. Explain soundness in a
+   `// SAFETY:` comment and justify the change in the pull request.
 7. **No new dependencies without justification**, and only with licenses
    compatible with `MIT OR Apache-2.0`.
 8. **No GNU code.** Fastmash reimplements behavior. Do not copy, translate or
@@ -60,10 +62,9 @@ All changes enter `main` through a pull request. The maintainer uses a
 `contrib/` branch in this repository; contributors use a branch in their fork.
 Follow the development workflow in [CONTRIBUTING.md](CONTRIBUTING.md).
 
-Follow [Testing](TESTING.md#quick-start) for focused local checks and final CI
-validation. Leave review and merging to the maintainer once CI passes. Before
-closing a ticket, update its acceptance checklist and check whether its parent
-can close.
+External contributors leave review and merging to the maintainer once CI passes.
+Before closing a ticket, update its acceptance checklist and check whether its
+parent can close.
 
 Describe what changed, why, how it was tested, and any effect on output,
 exit statuses, performance or documentation. Keep each pull request to one concern.
