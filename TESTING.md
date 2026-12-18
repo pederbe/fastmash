@@ -18,7 +18,7 @@ flowchart LR
 Run `bash scripts/check.sh` for local checks or add `--plan` to see the
 selection. It compares the working tree with the merge base of HEAD and
 `origin/main` (override with `CHECK_BASE`), including untracked files.
-The local command uses the CI classifier. Every plan includes the website
+The local command and CI use the same check plan. Every plan includes the website
 checks. A package-only change selects lint and tests for the affected packages.
 Application and corpus driver changes also run both corpus input modes.
 Without a merge base the command selects all local suites.
@@ -664,7 +664,10 @@ application checks. Manual CI runs retain full coverage.
 
 ## Continuous integration
 
-The [CI workflow](.github/workflows/ci.yml) selects checks for the changed files.
+The [classifier](.github/scripts/ci-scope.sh) identifies changed files and
+affected packages. The [shared planner](.github/scripts/check_plan.rs) selects
+jobs and steps for both local checks and the [CI workflow](.github/workflows/ci.yml).
+The required CI check compares job results with that plan.
 Use its manual dispatch when a workflow change needs application or platform
 execution beyond the automatically selected tooling checks. Current triggers,
 schedules and job dependencies live in [the workflows](.github/workflows).

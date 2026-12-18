@@ -38,21 +38,20 @@ for check in "${selected[@]}"; do
                 cargo test --locked --manifest-path "$manifest" --target-dir target "${tests[@]}"
             fi
             ;;
+        verification)
+            cargo build --locked --manifest-path "$manifest" --target-dir target --bins
+            ;;
+        launchers)
+            cargo build --release -p fastmash -p fastmash-corpus-driver --bins --locked --target-dir target
+            ;;
         application|packages\ *)
             cargo fmt --all --check
             if [[ $check == application ]]; then
                 cargo clippy --locked --workspace --all-targets -- -D warnings
-                cargo build --locked --manifest-path "$manifest" --target-dir target --bins
                 cargo test --locked --release --workspace
                 cargo build --locked --release --workspace --target-dir target
             else
                 read -ra packages <<< "${check#packages }"
-                case " $check " in
-                    *" fastmash "*|*" fastmash-corpus-driver "*)
-                        cargo build --locked --manifest-path "$manifest" --target-dir target --bins
-                        cargo build --release -p fastmash -p fastmash-corpus-driver --bins --locked --target-dir target
-                        ;;
-                esac
                 for package in "${packages[@]}"; do
                     cargo clippy --locked -p "$package" --all-targets -- -D warnings
                     cargo test --locked --release -p "$package"
