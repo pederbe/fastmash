@@ -1,5 +1,4 @@
 //! Drift checks run with the selector, independently of its decisions.
-use std::collections::BTreeSet;
 use std::fs;
 
 fn local_dispatch_matches_pull_request_plans() {
@@ -52,35 +51,6 @@ fn package_only_cli_tests_prepare_the_corpus_launchers() {
     );
     assert_eq!(commands.lines().count(), 3);
     assert!(commands.ends_with("test --locked --release -p fastmash-corpus-driver\n"));
-}
-
-fn platform_workflows_use_the_shared_commands() {
-    for (file, commands) in [
-        (
-            "macos",
-            "format lint package-lint package-test workspace-test workspace-build corpus",
-        ),
-        ("macos-install", "verification corpus"),
-        ("linux-release", "verification workspace-test corpus"),
-        ("cargo-binstall", "verification"),
-    ] {
-        let source = fs::read_to_string(format!(".github/workflows/{file}.yml")).unwrap();
-        let calls: BTreeSet<_> = source
-            .lines()
-            .filter_map(|line| {
-                line.split_once("bash scripts/check-commands.sh ")?
-                    .1
-                    .split([' ', ')'])
-                    .next()
-            })
-            .collect();
-        for command in commands.split_whitespace() {
-            assert!(
-                calls.contains(command),
-                "{file} omitted shared command {command}"
-            );
-        }
-    }
 }
 
 fn every_job_consumes_its_own_plan_entry() {
@@ -252,4 +222,166 @@ fn local_and_hosted_checks_stay_aligned() {
             .unwrap();
         writeln!(output, "parity=success").unwrap();
     }
+}
+
+// Compare the effective command sequence within each platform job. Ignore
+// presentation details such as step labels, indentation and log filenames.
+fn platform_job(source: &str, name: &str) -> String {
+    let mut lines = source
+        .lines()
+        .skip_while(|line| line.trim() != format!("{name}:"));
+    let header = lines.next().expect("missing platform job");
+    let indent = header.len() - header.trim_start().len();
+    let body = lines
+        .clone()
+        .take_while(|line| line.trim().is_empty() || line.len() - line.trim_start().len() > indent);
+    let conditions = body
+        .filter(|line| line.len() - line.trim_start().len() == indent + 2)
+        .filter_map(|line| line.trim().strip_prefix("if:"))
+        .map(str::trim)
+        .collect::<Vec<_>>();
+    match name {
+        "native-contract" => assert_eq!(
+            conditions,
+            [
+                "github.event_name == 'workflow_dispatch' || inputs.release-archive || !github.event.repository.private"
+            ]
+        ),
+        "installed" | "archive" | "build" => {
+            assert!(conditions.is_empty(), "{name} unexpectedly conditional")
+        }
+        "install" => assert_eq!(
+            conditions,
+            ["github.event_name != 'pull_request' || !github.event.repository.private"]
+        ),
+        _ => {}
+    }
+    lines
+        .take_while(|line| line.trim().is_empty() || line.len() - line.trim_start().len() > indent)
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn native_matrix_matches(job: &str) -> bool {
+    let rows = job
+        .lines()
+        .filter(|line| line.starts_with("- os:") || line.starts_with("major:"))
+        .collect::<Vec<_>>();
+    rows == [
+        "- os: macos-15",
+        "major: \"15\"",
+        "- os: macos-26",
+        "major: \"26\"",
+    ] && job.lines().any(|line| line == "runs-on: ${{ matrix.os }}")
+}
+
+fn platform_workflows_use_the_shared_commands() {
+    let read = |file: &str| fs::read_to_string(format!(".github/workflows/{file}.yml")).unwrap();
+    let mac = read("macos");
+    let ci = workflow();
+    for (job, os) in [("native", "macos"), ("windows-archive", "windows")] {
+        let caller = platform_job(&ci, job);
+        assert!(caller.contains(&format!("uses: ./.github/workflows/{os}.yml")));
+        assert!(!caller.contains("check-installation: false"));
+        let source = read(os);
+        platform_job(&source, "archive");
+        let inputs = platform_job(&source, "workflow_call");
+        assert!(inputs.contains("check-installation:\ntype: boolean\ndefault: true"));
+        let archive = platform_job(&source, "installed-contract");
+        assert!(
+            archive
+                .lines()
+                .any(|line| line == "if: inputs.check-installation")
+        );
+        assert!(archive.contains(&format!("uses: ./.github/workflows/{os}-install.yml")));
+    }
+    for job in [
+        platform_job(&ci, "windows-backend"),
+        platform_job(&read("windows"), "archive"),
+        platform_job(&read("windows-install"), "installed"),
+    ] {
+        assert!(job.lines().any(|line| line == "runs-on: windows-2025"));
+    }
+    for file in [
+        "native-full-output",
+        "native-full-volume-lifetime",
+        "native-late-input",
+        "native-safe-streams",
+    ] {
+        let source = read(file);
+        assert!(
+            source
+                .lines()
+                .any(|line| line.trim() == "os: [macos-15, macos-26]"),
+            "{file}"
+        );
+    }
+    let native = platform_job(&mac, "native-contract");
+    let installed = platform_job(&read("macos-install"), "installed");
+    for job in [&native, &installed] {
+        assert!(
+            native_matrix_matches(job),
+            "both supported macOS versions must run"
+        );
+    }
+    assert_eq!(
+        platform_calls(&native),
+        [
+            "|format",
+            "|lint true",
+            "|package-lint",
+            "|package-test --test source_package --test archive --test package_bytes",
+            "|workspace-test -- --list",
+            "|workspace-test --no-fail-fast",
+            "|workspace-build",
+            r#"github.event_name != 'pull_request' || !inputs.check-installation|corpus "$binary" --evidence-prefix "$EVIDENCE/corpus-" --logs"#,
+        ]
+    );
+    assert_eq!(
+        platform_calls(&installed),
+        [
+            "|verification",
+            r#"|corpus "$FASTMASH_TEST_BINARY" --evidence-prefix "$EVIDENCE/corpus-" --logs"#
+        ]
+    );
+    assert_eq!(
+        platform_calls(&platform_job(&read("linux-release"), "build")),
+        [
+            r#"|corpus out/target/release/fastmash --version "$version""#,
+            "|verification",
+            r#"|FASTMASH_TEST_BINARY="$PWD/out/target/release/fastmash" workspace-test"#
+        ]
+    );
+    assert_eq!(
+        platform_calls(&platform_job(&read("cargo-binstall"), "install")),
+        ["|verification"]
+    );
+}
+
+fn platform_calls(job: &str) -> Vec<String> {
+    let mut calls = Vec::new();
+    for step in job.split("\n- ").skip(1) {
+        let condition = step
+            .lines()
+            .find_map(|line| line.strip_prefix("if: "))
+            .unwrap_or("");
+        for line in step.lines() {
+            let line = line.trim_start_matches("run: ");
+            if let Some((prefix, command)) = line.split_once("bash scripts/check-commands.sh ") {
+                let command = command.split(" 2>&1 | tee ").next().unwrap();
+                calls.push(format!("{condition}|{prefix}{command}"));
+            }
+        }
+    }
+    calls
+}
+
+#[test]
+fn condition_after_run_still_applies_to_the_step() {
+    assert_eq!(
+        platform_calls("steps:\n- run: bash scripts/check-commands.sh verification\nif: false"),
+        ["false|verification"]
+    );
 }
