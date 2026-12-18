@@ -88,20 +88,19 @@ jobs:
           shasum -a 256 Cargo.toml Cargo.lock crates/*/Cargo.toml > "$EVIDENCE/manifests.sha256"
       - name: Check formatting and native lint
         run: |
-          cargo fmt --all --check 2>&1 | tee "$EVIDENCE/fmt.log"
-          cargo clippy --workspace --all-targets --locked -- -D warnings 2>&1 | tee "$EVIDENCE/clippy.log"
+          bash scripts/check-commands.sh format 2>&1 | tee "$EVIDENCE/fmt.log"
+          bash scripts/check-commands.sh lint true 2>&1 | tee "$EVIDENCE/clippy.log"
       - name: Check retained package tooling
         run: |
-          cargo fmt --manifest-path release/publication-test-server/Cargo.toml --check
-          cargo clippy --manifest-path release/publication-test-server/Cargo.toml --target-dir target --all-targets --locked -- -D warnings
-          cargo test --manifest-path release/publication-test-server/Cargo.toml --target-dir target --locked --test source_package --test archive --test package_bytes 2>&1 | tee "$EVIDENCE/package-tools.log"
+          bash scripts/check-commands.sh package-lint
+          bash scripts/check-commands.sh package-test --test source_package --test archive --test package_bytes 2>&1 | tee "$EVIDENCE/package-tools.log"
       - name: Execute all applicable release workspace tests
         run: |
-          cargo test --release --workspace --locked -- --list 2>&1 | tee "$EVIDENCE/test-inventory.txt"
-          cargo test --release --workspace --locked --no-fail-fast 2>&1 | tee "$EVIDENCE/workspace-tests.log"
+          bash scripts/check-commands.sh workspace-test -- --list 2>&1 | tee "$EVIDENCE/test-inventory.txt"
+          bash scripts/check-commands.sh workspace-test --no-fail-fast 2>&1 | tee "$EVIDENCE/workspace-tests.log"
       - name: Build the native workspace and record the executable
         run: |
-          cargo build --release --workspace --locked 2>&1 | tee "$EVIDENCE/build.log"
+          bash scripts/check-commands.sh workspace-build 2>&1 | tee "$EVIDENCE/build.log"
           binary="$GITHUB_WORKSPACE/target/release/fastmash"
           file "$binary" | tee "$EVIDENCE/binary.txt"
           shasum -a 256 "$binary" | tee "$EVIDENCE/binary.sha256"
@@ -113,9 +112,7 @@ jobs:
         if: github.event_name != 'pull_request' || !inputs.check-installation
         run: |
           binary="$GITHUB_WORKSPACE/target/release/fastmash"
-          version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml | head -n 1)
-          target/release/fastmash-corpus --binary "$binary" --expected-version "$version" --keep-going --evidence-dir "$EVIDENCE/corpus-pipe" 2>&1 | tee "$EVIDENCE/corpus-pipe.log"
-          target/release/fastmash-corpus --binary "$binary" --expected-version "$version" --stdin-file --keep-going --evidence-dir "$EVIDENCE/corpus-file" 2>&1 | tee "$EVIDENCE/corpus-file.log"
+          bash scripts/check-commands.sh corpus "$binary" --evidence-prefix "$EVIDENCE/corpus-" --logs
       - name: Collect failed full-volume receipts
         if: always()
         timeout-minutes: 1

@@ -137,7 +137,7 @@ jobs:
       - name: Check installed bytes, version, commands and sort route
         run: |
           set -euo pipefail
-          cargo build --locked --manifest-path release/publication-test-server/Cargo.toml --target-dir target --bins
+          bash scripts/check-commands.sh verification
           bash release/check-installed.sh "$VERSION" "$RUNNER_TEMP/root/bin" "$RUNNER_TEMP/archive-executables.sha256"
       - name: Remove the installation
         run: |

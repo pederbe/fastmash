@@ -68,13 +68,12 @@ jobs:
         run: |
           cargo build --release --locked -p fastmash-corpus-driver --bin fastmash-corpus
           version="${RELEASE_TAG#v}"
-          target/release/fastmash-corpus --binary out/target/release/fastmash --expected-version "$version"
-          target/release/fastmash-corpus --binary out/target/release/fastmash --expected-version "$version" --stdin-file
+          bash scripts/check-commands.sh corpus out/target/release/fastmash --version "$version"
           (cd out/target/release && sha256sum -c "$GITHUB_WORKSPACE/release/delivery.sha256")
       - name: Workspace and exact release command checks
         run: |
-          cargo build --locked --manifest-path release/publication-test-server/Cargo.toml --target-dir target --bins
-          FASTMASH_TEST_BINARY="$PWD/out/target/release/fastmash" cargo test --release --workspace --locked
+          bash scripts/check-commands.sh verification
+          FASTMASH_TEST_BINARY="$PWD/out/target/release/fastmash" bash scripts/check-commands.sh workspace-test
       - name: Package
         run: |
           name="fastmash-${RELEASE_TAG}-x86_64-unknown-linux-musl"

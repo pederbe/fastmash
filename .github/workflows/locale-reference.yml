@@ -40,11 +40,11 @@ jobs:
       - uses: ./.github/actions/cargo-download-cache
         if: steps.rust-cache.outputs.cache-hit != 'true'
       - name: Check safe ICU resource tool and version refusal
-        run: |
-          cargo fmt --manifest-path tools/icu-exemplars/Cargo.toml --check
-          cargo clippy --manifest-path tools/icu-exemplars/Cargo.toml --target-dir target --all-targets --locked -- -D warnings
-          cargo test --manifest-path tools/icu-exemplars/Cargo.toml --target-dir target --locked
+        id: deny
+        run: bash scripts/check-commands.sh locale --github
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2
         if: matrix.os == 'ubuntu-26.04'
         with:
-          manifest-path: tools/icu-exemplars/Cargo.toml
+          manifest-path: ${{ steps.deny.outputs.manifest }}
+          arguments: ${{ steps.deny.outputs.arguments }}
+          command: ${{ steps.deny.outputs.command }}

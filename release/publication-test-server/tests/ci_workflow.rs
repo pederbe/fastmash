@@ -20,26 +20,33 @@ fn workflow() -> String {
 #[test]
 fn package_only_cli_tests_prepare_the_corpus_launchers() {
     let workflow = workflow();
-    let step = workflow
-        .split_once("      - name: Test affected packages\n")
+    let steps = workflow
+        .split_once("      - name: Build test launchers\n")
         .unwrap()
         .1
-        .split_once("      - name:")
+        .split_once("      - name: Test static Linux target")
         .unwrap()
         .0;
-    let script = step.split_once("        run: |\n").unwrap().1;
-    let script = format!("cargo() {{ printf '%s\\n' \"$*\"; }}\n{script}");
+    let mut script = String::from("cargo() { printf '%s\\n' \"$*\"; }\nexport -f cargo\n");
+    for command in steps
+        .lines()
+        .filter_map(|line| line.strip_prefix("        run: "))
+    {
+        assert!(command.starts_with("bash scripts/check-commands.sh "));
+        script.push_str(command);
+        script.push('\n');
+    }
     let output = std::process::Command::new("bash")
+        .current_dir(root())
         .args(["-e", "-o", "pipefail", "-c", &script])
         .env("APPLICATION", "false")
-        .env("LAUNCHERS", "true")
         .env("PACKAGES", "fastmash fastmash-corpus-driver")
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     let commands = String::from_utf8(output.stdout).unwrap();
     let (builds, _) = commands
-        .split_once("test --release -p fastmash --locked\n")
+        .split_once("test --locked --release -p fastmash\n")
         .expect("the package-only job must run the CLI tests");
     assert!(
         builds.lines().any(|line| {
@@ -47,6 +54,49 @@ fn package_only_cli_tests_prepare_the_corpus_launchers() {
         }),
         "the CLI tests need the corpus driver binaries before running: {commands}"
     );
+    assert_eq!(commands.lines().count(), 3);
+    assert!(commands.ends_with("test --locked --release -p fastmash-corpus-driver\n"));
+}
+
+#[test]
+fn local_and_hosted_checks_use_the_shared_commands() {
+    let local = fs::read_to_string(root().join("scripts/check.sh")).unwrap();
+    assert!(local.contains("bash scripts/check-commands.sh \"$@\""));
+    assert!(local.contains("run_check \"$check\""));
+    for (file, commands) in [
+        (
+            "ci",
+            "plan selector workflow tooling format lint verification launchers test corpus licenses",
+        ),
+        ("docs", "website install-docs browser link-args"),
+        ("package-repository-checks", "packages-repository"),
+        ("locale-reference", "locale"),
+        (
+            "macos",
+            "format lint package-lint package-test workspace-test workspace-build corpus",
+        ),
+        ("macos-install", "verification corpus"),
+        ("linux-release", "verification workspace-test corpus"),
+        ("cargo-binstall", "verification"),
+    ] {
+        let source =
+            fs::read_to_string(root().join(format!(".github/workflows/{file}.yml"))).unwrap();
+        let calls: BTreeSet<_> = source
+            .lines()
+            .filter_map(|line| {
+                line.split_once("bash scripts/check-commands.sh ")?
+                    .1
+                    .split([' ', ')'])
+                    .next()
+            })
+            .collect();
+        for command in commands.split_whitespace() {
+            assert!(
+                calls.contains(command),
+                "{file} omitted shared command {command}"
+            );
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -688,6 +738,7 @@ fn every_job_consumes_its_own_plan_entry() {
     }
     for (name, key) in [
         ("Prepare installed verification tools", "verification"),
+        ("Build test launchers", "launchers"),
         ("Test static Linux target", "corpus"),
         ("Regression corpus", "corpus"),
         ("Check workflow selection", "workflow"),
@@ -702,9 +753,6 @@ fn every_job_consumes_its_own_plan_entry() {
             format!("        if: fromJSON(needs.changes.outputs.plan).steps.{key}")
         );
     }
-    assert!(
-        workflow.contains("LAUNCHERS: ${{ fromJSON(needs.changes.outputs.plan).steps.launchers }}")
-    );
     for input in ["browser", "install_docs"] {
         assert!(workflow.contains(&format!(
             "      {input}: ${{{{ fromJSON(needs.changes.outputs.plan).steps.{input} }}}}"

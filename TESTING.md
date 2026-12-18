@@ -667,6 +667,9 @@ application checks. Manual CI runs retain full coverage.
 The [classifier](.github/scripts/ci-scope.sh) identifies changed files and
 affected packages. The [shared planner](.github/scripts/check_plan.rs) selects
 jobs and steps for both local checks and the [CI workflow](.github/workflows/ci.yml).
+Edit [the shared commands](scripts/check-commands.sh) to change how a check runs
+in both places. The workflows supply runner setup, platform targets and evidence
+locations. GitHub uses pinned actions for cargo-deny and lychee.
 The required CI check compares job results with that plan.
 Use its manual dispatch when a workflow change needs application or platform
 execution beyond the automatically selected tooling checks. Current triggers,

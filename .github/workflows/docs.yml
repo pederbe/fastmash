@@ -37,39 +37,32 @@ jobs:
           path: ${{ runner.temp }}/npm-downloads/_cacache
           key: npm-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
           restore-keys: npm-downloads-${{ runner.os }}-${{ runner.arch }}-
-      - name: Public reference check
-        run: |
-          python3 -B -m unittest discover -s scripts -p 'test_check_public_references.py'
-          python3 -B scripts/check_public_references.py
-      - name: Check user documentation for release numbers
-        run: cargo test --locked -p fastmash --test documentation
-      - name: Check documented archive installation and updates
-        if: inputs.install_docs || github.event_name == 'workflow_dispatch'
-        run: cargo test --locked -p fastmash --test archive_installation documented_archive_method_installs_and_updates_the_extracted_executable -- --exact
-      # The deploy build: pinned mdBook, committed diagram renders (a missing
-      # or unused render fails), landing page and install.sh at the root.
-      - run: bash scripts/build_site.sh --cloudflare
+      - name: Check documentation and build the published website
+        run: bash scripts/check-commands.sh website --cloudflare
         env:
           NPM_CONFIG_CACHE: ${{ runner.temp }}/npm-downloads
           NPM_CONFIG_LOGLEVEL: http
+      - name: Check documented archive installation and updates
+        if: inputs.install_docs || github.event_name == 'workflow_dispatch'
+        run: bash scripts/check-commands.sh install-docs
       - name: Check website and demo rendering
         if: inputs.browser || github.event_name == 'workflow_dispatch'
         env:
           TMPDIR: ${{ runner.temp }}
-          WRANGLER_SEND_METRICS: 'false'
         run: |
           BROWSER_PATH=$(command -v google-chrome)
           export BROWSER_PATH
-          npm run test:landing
-          npm run test:docs
-          python3 -B scripts/benchmark_chart.py svg docs/src/benchmarks/core-jobs.tsv "$TMPDIR/core-jobs.svg"
-          npx wrangler deploy --dry-run --outdir "$TMPDIR/website-dry-run"
-          node scripts/demo/record.mjs --preview --og
+          bash scripts/check-commands.sh browser
           git diff --exit-code -- site/
+      - name: Select link checker arguments
+        id: links
+        run: |
+          args=$(bash scripts/check-commands.sh link-args)
+          echo "args=$args" >> "$GITHUB_OUTPUT"
       - name: Check links
         uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2
         with:
-          args: --offline --no-progress --fallback-extensions html --index-files index.html --root-dir ${{ github.workspace }}/docs/book docs/book
+          args: ${{ steps.links.outputs.args }}
       - name: Retain checked website for manual deployment
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
