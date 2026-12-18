@@ -1,17 +1,7 @@
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::process::Command;
-
-fn output(command: &mut Command) -> String {
-    let result = command.output().expect("start check selector");
-    assert!(
-        result.status.success(),
-        "{command:?}: {}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    String::from_utf8(result.stdout).expect("UTF-8 paths")
-}
 
 fn main() {
     let reference = std::env::var("CHECK_BASE").unwrap_or_else(|_| "origin/main".into());
@@ -19,109 +9,206 @@ fn main() {
         .args(["merge-base", "HEAD", &reference])
         .output()
         .unwrap();
-    let mut checks = BTreeSet::new();
-    if base.status.success() {
-        let sha = String::from_utf8(base.stdout).unwrap();
-        let base = sha.trim();
-        let tracked = output(Command::new("git").args([
-            "diff",
-            "--no-renames",
-            "--name-only",
-            "-z",
-            base,
-            "--",
-        ]));
-        let new =
-            output(Command::new("git").args(["ls-files", "--others", "--exclude-standard", "-z"]));
-        let scope = output(Command::new("bash").args([".github/scripts/ci-scope.sh", base]));
-        for line in scope.lines() {
-            match line {
-                "configuration=true" => {
-                    checks.insert("tooling");
-                }
-                "application=true" => {
-                    checks.insert("application");
-                }
-                "application=false" | "configuration=false" | "packages=" => {}
-                _ if line.starts_with("packages=") => {
-                    checks.insert("application");
-                }
-                _ => panic!("Unknown CI scope: {line}"),
-            }
-        }
-        for path in tracked.split_terminator('\0') {
-            select(path, false, &mut checks);
-        }
-        for path in new.split_terminator('\0') {
-            select(path, true, &mut checks);
-        }
+    let sha = if base.status.success() {
+        String::from_utf8(base.stdout).unwrap()
     } else {
         eprintln!("No merge base with {reference}, selecting all checks");
-    }
-    if checks.is_empty() {
-        checks.extend(ALL);
-    }
-    for check in ALL.into_iter().filter(|check| checks.contains(check)) {
+        String::new()
+    };
+    let scope = Command::new("bash")
+        .args([".github/scripts/ci-scope.sh", sha.trim(), "--local"])
+        .output()
+        .unwrap();
+    assert!(
+        scope.status.success(),
+        "{}",
+        String::from_utf8_lossy(&scope.stderr)
+    );
+    for check in plan(&String::from_utf8(scope.stdout).unwrap(), sha.is_empty()) {
         println!("{check}");
     }
 }
 
-const ALL: [&str; 4] = ["application", "tooling", "website", "browser"];
+// Paths and dependency ownership belong to ci-scope.sh. Translate its outputs
+// into Linux commands, and identify the remaining work for hosted runners.
+fn plan(scope: &str, all: bool) -> Vec<String> {
+    let mut fields: BTreeMap<_, _> = scope
+        .lines()
+        .map(|line| line.split_once('=').unwrap())
+        .collect();
+    let packages: Vec<_> = fields
+        .remove("packages")
+        .unwrap()
+        .split_whitespace()
+        .collect();
+    let mut flag = |name| match fields.remove(name) {
+        Some("true") => true,
+        Some("false") => all,
+        value => panic!("Invalid CI flag {name}: {value:?}"),
+    };
+    let app = flag("application");
+    let config = flag("configuration");
+    let repository = flag("packages_repository");
+    let cli = packages.contains(&"fastmash");
+    let driver = packages.contains(&"fastmash-corpus-driver");
+    let notices = packages.contains(&"fastmash-license-notices");
+    let native = app || cli || driver || notices;
+    let mut checks = Vec::new();
+    let mut select = |enabled, name: &str| {
+        if enabled {
+            checks.push(name.to_owned());
+        }
+    };
+    select(config, "workflow");
+    select((app || config) && !repository, "tooling");
+    select(repository, "packages-repository");
+    select(app, "application");
+    if !app && !packages.is_empty() {
+        select(true, &format!("packages {}", packages.join(" ")));
+    }
+    select(app || driver, "corpus");
+    select(
+        flag("license_inputs") || app || !packages.is_empty(),
+        "licenses",
+    );
+    let locale = flag("locale");
+    select(locale, "locale");
+    select(true, "website");
+    select(flag("install_docs"), "install-docs");
+    select(flag("browser"), "browser");
 
-fn select(path: &str, untracked: bool, checks: &mut BTreeSet<&'static str>) {
-    if path.starts_with(".github/") {
-        checks.insert("tooling");
-    }
-    if path.starts_with("docs/")
-        || matches!(
-            path,
-            "ARCHITECTURE.md"
-                | "GLOSSARY.md"
-                | "TESTING.md"
-                | ".github/workflows/ci.yml"
-                | ".github/workflows/docs.yml"
-        )
-        || path.starts_with("site/")
-        || path.starts_with("scripts/demo/")
-        || matches!(
-            path,
-            "scripts/build_site.sh"
-                | "scripts/build_site.py"
-                | "scripts/test_build_site.py"
-                | "scripts/check_public_references.py"
-                | "scripts/test_check_public_references.py"
-                | "scripts/benchmark_chart.py"
-                | "scripts/test_landing_page.mjs"
-                | "scripts/test_docs.mjs"
-                | "package.json"
-                | "package-lock.json"
-                | "wrangler.jsonc"
-        )
-    {
-        checks.extend(["browser", "website"]);
-    } else if path.ends_with(".md") {
-        checks.insert("website");
-    } else if path.starts_with("release/")
-        || path.starts_with("packaging/")
-        || path.starts_with("scripts/check.")
-    {
-        checks.insert("tooling");
-    } else if untracked && !path.starts_with(".github/") {
-        checks.insert("application");
-    }
+    select(flag("linux_inputs") || notices, "CI release-linux");
+    select(flag("macos_inputs") || native, "CI macOS");
+    select(flag("windows_inputs") || native, "CI Windows");
+    select(app || driver, "CI static-linux");
+    select(app, "CI profiling");
+    select(repository, "CI package-publication");
+    select(locale, "CI ICU versions");
+    select(flag("homebrew"), "CI homebrew");
+    select(flag("binstall"), "CI binstall");
+    assert!(fields.is_empty(), "Unknown CI selectors: {fields:?}");
+    checks
 }
 
-#[test]
-fn new_files_extend_the_tracked_scope() {
-    let mut checks = BTreeSet::new();
-    select("README.md", false, &mut checks);
-    assert_eq!(checks, BTreeSet::from(["website"]));
-    select("crates/cli/src/new.rs", true, &mut checks);
-    select(".github/workflows/release.yml", false, &mut checks);
-    assert_eq!(
-        checks,
-        BTreeSet::from(["application", "tooling", "website"])
-    );
-    select("docs/src/guide.md", true, &mut checks);
-    assert!(checks.contains("browser"));
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scope(packages: &str, flags: &[&str]) -> String {
+        // Start from the actual workflow output to catch new or renamed keys.
+        let result = Command::new("bash")
+            .args([".github/scripts/ci-scope.sh", "", "--github"])
+            .output()
+            .unwrap();
+        assert!(result.status.success());
+        String::from_utf8(result.stdout)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                let (key, _) = line.split_once('=').unwrap();
+                if key == "packages" {
+                    format!("packages={packages}\n")
+                } else {
+                    format!("{key}={}\n", flags.contains(&key))
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn package_changes_keep_their_own_scope() {
+        assert_eq!(
+            plan(&scope("fastmash-locale-tools", &[]), false),
+            ["packages fastmash-locale-tools", "licenses", "website"]
+        );
+        assert_eq!(
+            plan(&scope("fastmash-corpus-driver", &[]), false),
+            [
+                "packages fastmash-corpus-driver",
+                "corpus",
+                "licenses",
+                "website",
+                "CI macOS",
+                "CI Windows",
+                "CI static-linux"
+            ]
+        );
+        assert_eq!(
+            plan(&scope("fastmash-license-notices", &[]), false),
+            [
+                "packages fastmash-license-notices",
+                "licenses",
+                "website",
+                "CI release-linux",
+                "CI macOS",
+                "CI Windows"
+            ]
+        );
+    }
+
+    #[test]
+    fn independent_checks_combine_without_a_workspace_fallback() {
+        assert_eq!(
+            plan(&scope("", &["homebrew"]), false),
+            ["website", "CI homebrew"]
+        );
+        assert_eq!(
+            plan(&scope("", &["license_inputs", "locale"]), false),
+            ["licenses", "locale", "website", "CI ICU versions"]
+        );
+        assert_eq!(
+            plan(
+                &scope(
+                    "",
+                    &[
+                        "configuration",
+                        "packages_repository",
+                        "browser",
+                        "install_docs"
+                    ]
+                ),
+                false
+            ),
+            [
+                "workflow",
+                "packages-repository",
+                "website",
+                "install-docs",
+                "browser",
+                "CI package-publication"
+            ]
+        );
+        assert_eq!(
+            plan(&scope("fastmash", &["application"]), false),
+            [
+                "tooling",
+                "application",
+                "corpus",
+                "licenses",
+                "website",
+                "CI macOS",
+                "CI Windows",
+                "CI static-linux",
+                "CI profiling"
+            ]
+        );
+    }
+
+    #[test]
+    fn no_base_selects_all_local_suites() {
+        let checks = plan(&scope("", &[]), true);
+        for name in [
+            "workflow",
+            "packages-repository",
+            "application",
+            "corpus",
+            "licenses",
+            "locale",
+            "website",
+            "install-docs",
+            "browser",
+        ] {
+            assert!(checks.iter().any(|check| check == name), "{name}");
+        }
+    }
 }

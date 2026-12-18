@@ -77,6 +77,28 @@ change() {
   git add -- "$1"
 }
 
+# The local selector includes new files without staging them. Once staged,
+# the exact same paths must produce the same flags in the PR classifier.
+local_parity() {
+  local index local_scope ci_scope
+  index=$(git write-tree)
+  for path in "$@"; do
+    mkdir -p "$(dirname "$path")"
+    printf 'new\n' > "$path"
+  done
+  local_scope=$(bash "$scope" "$base" --local)
+  [[ $(git write-tree) == "$index" ]]
+  git add -- "$@"
+  ci_scope=$(bash "$scope" "$base" --github)
+  diff -u <(printf '%s\n' "$ci_scope") <(printf '%s\n' "$local_scope")
+  git restore --source="$base" --staged --worktree .
+}
+local_parity crates/helper/src/new.rs
+local_parity crates/helper/new.md
+local_parity release/windows-install.ps1 docs/src/install.md crates/app/src/new.rs
+local_parity .github/workflows/docs.yml packaging/homebrew/new.rb
+local_parity tools/icu-exemplars/src/main.rs deny.toml
+
 # Check both inclusion and exclusion for changes with a single owner.
 change crates/helper/README.md
 expect application=false packages= browser=false

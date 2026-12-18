@@ -18,10 +18,20 @@ flowchart LR
 Run `bash scripts/check.sh` for local checks or add `--plan` to see the
 selection. It compares the working tree with the merge base of HEAD and
 `origin/main` (override with `CHECK_BASE`), including untracked files.
-Without a merge base it runs all checks. Package changes run the application
-suite. Website and tooling checks can run alongside it. Install git-cliff
-for CI tests and lychee for local links. See the browser setup below.
-The workflow tests require jq on Unix. Platform-specific checks still apply.
+The local command uses the CI classifier. Every plan includes the website
+checks. A package-only change selects lint and tests for the affected packages.
+Application and corpus driver changes also run both corpus input modes.
+Without a merge base the command selects all local suites.
+
+Lines starting with `CI` identify checks left to hosted runners, including
+the static Linux target, native archives and platform-specific installations.
+Local corpus checks use the native Linux executable. The local website build
+uses the checkout's version. CI builds the published download links.
+
+Install lychee for local links, git-cliff and jq for tooling tests, ShellCheck
+for package repository checks and cargo-deny for dependency checks. The locale
+suite needs ICU development files, libclang and pkg-config. See the browser
+setup below.
 
 These checks cover application changes. Documentation-only changes use the
 [website checks](#website-checks). Run from the repository root on Linux
