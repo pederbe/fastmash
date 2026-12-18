@@ -108,11 +108,8 @@ case "$1" in
         bash -n scripts/check-commands.sh
         rustfmt --edition 2024 --check scripts/check.rs
         rustc --edition 2024 --test scripts/check.rs -o "$tmp/test"
-        "$tmp/test"
-        ;;
-    workflow)
         for script in .github/scripts/*.sh; do bash -n "$script"; done
-        bash .github/scripts/test-ci-scope.sh
+        "$tmp/test"
         ;;
     tooling|packages-repository)
         for script in release/{prepare-linux,build,train-pgo,check-crate-packages,publish-crates,changelog}.sh; do

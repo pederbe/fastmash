@@ -25,12 +25,16 @@ jobs:
     permissions:
       contents: read
     outputs:
+      selector: ${{ steps.selector.outputs.parity }}
       plan: ${{ steps.scope.outputs.plan }}
       tag: ${{ steps.scope.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
+      - name: Check selection and command parity
+        id: selector
+        run: bash scripts/check-commands.sh selector
       - name: Select affected checks
         id: scope
         shell: bash
@@ -53,9 +57,6 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Check workflow selection
-        if: fromJSON(needs.changes.outputs.plan).steps.workflow
-        run: bash scripts/check-commands.sh workflow
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
@@ -71,8 +72,6 @@ jobs:
         if: fromJSON(needs.changes.outputs.plan).steps.tooling
         with:
           tool: git-cliff@2.14.2
-      - name: Check local validation selector
-        run: bash scripts/check-commands.sh selector
       - name: Check release tooling
         if: fromJSON(needs.changes.outputs.plan).steps.tooling
         run: bash scripts/check-commands.sh tooling
@@ -326,11 +325,14 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
         run: |
           jq -e '
+            if .changes.outputs.selector != "success" then
+              error("Selection and command parity checks did not pass")
+            else . end |
             (.changes.outputs.plan | fromjson) as $plan |
             $plan.jobs as $selected |
             if ($plan.steps | keys) != [
               "application", "browser", "corpus", "install_docs",
-              "launchers", "tooling", "verification", "workflow"
+              "launchers", "tooling", "verification"
             ] or any($plan.steps[]; type != "boolean") then
               error("Invalid or missing check steps")
             elif ($plan.packages | type) != "string" or

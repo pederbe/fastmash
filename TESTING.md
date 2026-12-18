@@ -28,7 +28,7 @@ the static Linux target, native archives and platform-specific installations.
 Local corpus checks use the native Linux executable. The local website build
 uses the checkout's version. CI builds the published download links.
 
-Install lychee for local links, git-cliff and jq for tooling tests, ShellCheck
+Install jq for selector tests, lychee for local links, git-cliff for tooling tests, ShellCheck
 for package repository checks and cargo-deny for dependency checks. The locale
 suite needs ICU development files, libclang and pkg-config. See the browser
 setup below.
@@ -670,7 +670,11 @@ jobs and steps for both local checks and the [CI workflow](.github/workflows/ci.
 Edit [the shared commands](scripts/check-commands.sh) to change how a check runs
 in both places. The workflows supply runner setup, platform targets and evidence
 locations. GitHub uses pinned actions for cargo-deny and lychee.
-The required CI check compares job results with that plan.
+Every PR runs the selector tests before classifying changes. They compare local
+commands with the PR plan and check how workflows use the shared commands.
+Run them separately with `bash scripts/check-commands.sh selector`.
+The required CI check verifies that these tests passed and compares job
+results with the plan.
 Use its manual dispatch when a workflow change needs application or platform
 execution beyond the automatically selected tooling checks. Current triggers,
 schedules and job dependencies live in [the workflows](.github/workflows).

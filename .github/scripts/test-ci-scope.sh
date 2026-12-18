@@ -118,7 +118,6 @@ local_parity() {
     .jobs as $j | .steps as $s |
     (if $s.application then "<true><>" else "<false><\(.packages)>" end) as $args |
     "selector",
-    (if $s.workflow then "workflow" else empty end),
     (if $j["packages-repository"] then "packages-repository" elif $s.tooling then "tooling" else empty end),
     (if $s.verification then "verification" else empty end),
     (if $s.launchers then "launchers" else empty end),
