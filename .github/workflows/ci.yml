@@ -385,6 +385,7 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (!github.event.repository.private &&
        (needs.changes.outputs.application != 'false' ||
+        contains(format(' {0} ', needs.changes.outputs.packages), ' fastmash-corpus-driver ') ||
         (needs.changes.outputs.configuration == 'true' && needs.changes.outputs.release_inputs != 'false')))
     uses: ./.github/workflows/macos.yml
     permissions:
@@ -464,7 +465,8 @@ jobs:
             flag("configuration") as $config |
             (.changes.outputs.packages // "" | split(" ")) as $packages |
             ($manual or $app or ($packages | length > 0)) as $test |
-            ($manual or $app or $config or ($packages | index("fastmash-corpus-driver") != null)) as $windows |
+            ($packages | index("fastmash-corpus-driver") != null) as $driver |
+            ($manual or $app or $config or $driver) as $windows |
             flag("browser") as $browser |
             flag("release_inputs") as $inputs |
             ($config and $inputs) as $release |
@@ -472,7 +474,7 @@ jobs:
               changes: true, documentation: true,
               check: ($test or $config), test: $test, licenses: $test,
               "windows-backend": $windows, "windows-archive": $windows,
-              profiling: ($manual or $app), native: ($manual or $app or $release),
+              profiling: ($manual or $app), native: ($manual or $app or $driver or $release),
               "release-linux": ($release and env.PRIVATE == "false"),
               homebrew: ($manual or flag("homebrew")), locale: ($manual or flag("locale")),
               "packages-repository": ($manual or flag("packages_repository")),

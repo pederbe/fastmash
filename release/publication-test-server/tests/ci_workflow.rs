@@ -572,13 +572,35 @@ fn required_ci_enforces_selected_jobs() {
     }
     let packages = "changes documentation check test licenses";
     assert!(run("pull_request", "", "fastmash", packages, None));
-    assert!(run(
-        "pull_request",
-        "",
-        "fastmash fastmash-corpus-driver",
-        &format!("{packages} windows-backend windows-archive"),
-        None
-    ));
+    let driver_jobs = format!("{packages} windows-backend windows-archive native");
+    for affected in ["fastmash-corpus-driver", "fastmash fastmash-corpus-driver"] {
+        assert!(run("pull_request", "", affected, &driver_jobs, None));
+        assert!(!run(
+            "pull_request",
+            "",
+            affected,
+            &driver_jobs,
+            Some(("native", "skipped"))
+        ));
+    }
     let manual = jobs.replace(", ", " ").replace("release-linux", "");
     assert!(run("workflow_dispatch", "application", "", &manual, None));
+}
+
+#[test]
+fn native_macos_selects_the_corpus_driver_package() {
+    let workflow = workflow();
+    let condition = workflow
+        .split_once("\n  native:\n")
+        .unwrap()
+        .1
+        .split_once("    if: >-\n")
+        .unwrap()
+        .1
+        .split_once("    uses:")
+        .unwrap()
+        .0;
+    assert!(condition.contains(
+        "contains(format(' {0} ', needs.changes.outputs.packages), ' fastmash-corpus-driver ')"
+    ));
 }
