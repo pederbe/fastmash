@@ -133,7 +133,7 @@ jobs:
           components: rustfmt, clippy
       - uses: ./.github/actions/cargo-download-cache
         if: needs.changes.outputs.configuration == 'true' || needs.changes.outputs.application != 'false' || needs.changes.outputs.packages != ''
-      - uses: kunobi-ninja/kache-action@061011817fd04b0e460f79d6bb3c115b1fc8f029 # v1
+      - uses: kunobi-ninja/kache-action@66f8e9fa2c4dc1d4e3e1b2018a2cd8161ae41288 # v1
         if: needs.changes.outputs.configuration == 'true' || needs.changes.outputs.application != 'false' || needs.changes.outputs.packages != ''
         with:
           version: v2.1.1
@@ -189,7 +189,7 @@ jobs:
           toolchain: stable
           targets: x86_64-unknown-linux-musl
       - uses: ./.github/actions/cargo-download-cache
-      - uses: kunobi-ninja/kache-action@061011817fd04b0e460f79d6bb3c115b1fc8f029 # v1
+      - uses: kunobi-ninja/kache-action@66f8e9fa2c4dc1d4e3e1b2018a2cd8161ae41288 # v1
         with:
           version: v2.1.1
           cache-key-prefix: kache-${{ github.job }}
@@ -254,7 +254,7 @@ jobs:
           toolchain: stable
           components: clippy
       - uses: ./.github/actions/cargo-download-cache
-      - uses: kunobi-ninja/kache-action@061011817fd04b0e460f79d6bb3c115b1fc8f029 # v1
+      - uses: kunobi-ninja/kache-action@66f8e9fa2c4dc1d4e3e1b2018a2cd8161ae41288 # v1
         with:
           version: v2.1.1
           cache-key-prefix: kache-${{ github.job }}
@@ -295,7 +295,7 @@ jobs:
           toolchain: stable
           components: clippy
       - uses: ./.github/actions/cargo-download-cache
-      - uses: kunobi-ninja/kache-action@061011817fd04b0e460f79d6bb3c115b1fc8f029 # v1
+      - uses: kunobi-ninja/kache-action@66f8e9fa2c4dc1d4e3e1b2018a2cd8161ae41288 # v1
         with:
           version: v2.1.1
           cache-key-prefix: kache-${{ github.job }}
