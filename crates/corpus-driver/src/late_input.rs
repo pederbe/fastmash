@@ -250,7 +250,13 @@ fn stop(running: &mut Running, pid: Pid, started: Instant, cancel: BorrowedFd<'_
                 return Ok(false);
             }
             Ok(None) => {}
-            Ok(Some(_)) => return Err(Error::message("unexpected late-input stop observation")),
+            Ok(Some(status)) => {
+                // On Darwin a stop observation can race with the candidate's
+                // exit. Keep the PID owned and require a definitive observation
+                // before reclaiming the terminal or returning an early exit.
+                retry_unexpected_stop(started, cancel, status, cfg!(target_os = "macos"))?;
+                continue;
+            }
             Err(error) => {
                 if running.reaped {
                     running.group = false;
@@ -260,6 +266,19 @@ fn stop(running: &mut Running, pid: Pid, started: Instant, cancel: BorrowedFd<'_
         }
         pause(started, cancel)?;
     }
+}
+
+fn retry_unexpected_stop(
+    started: Instant,
+    cancel: BorrowedFd<'_>,
+    status: impl std::fmt::Debug,
+    darwin: bool,
+) -> Result<()> {
+    let diagnostic = || format!("unexpected late-input stop observation: {status:?}");
+    if !darwin {
+        return Err(Error::message(diagnostic()));
+    }
+    pause(started, cancel).map_err(|error| Error::message(format!("{}; {error}", diagnostic())))
 }
 
 fn resume(
@@ -789,6 +808,26 @@ fn execute(
 mod tests {
     use super::*;
     use std::os::fd::AsFd;
+
+    #[test]
+    fn unexpected_stop_retries_only_on_darwin_within_the_original_deadline() {
+        let (cancel, peer) = UnixStream::pair().unwrap();
+        cancel.set_nonblocking(true).unwrap();
+        let retry =
+            |started, darwin| retry_unexpected_stop(started, cancel.as_fd(), "ambiguous", darwin);
+        let started = Instant::now();
+        assert!(retry(started, false).is_err());
+        retry(started, true).unwrap();
+        let error = retry(started - INNER, true).unwrap_err().to_string();
+        assert!(error.contains("ambiguous") && error.contains("deadline"));
+        drop(peer);
+        assert!(
+            retry(started, true)
+                .unwrap_err()
+                .to_string()
+                .contains("cancellation")
+        );
+    }
 
     #[test]
     fn an_exited_owned_candidate_is_not_reported_as_resumed() {
