@@ -2,6 +2,7 @@
 # Exercise dependency ownership, shared options and source/workflow changes.
 set -euo pipefail
 scope=$(realpath "$(dirname "$0")/ci-scope.sh")
+runner=$(realpath "$(dirname "$0")/../../scripts/check-commands.sh")
 fixture=$(mktemp -d)
 trap 'rm -r "$fixture"' EXIT
 cd "$fixture"
@@ -139,6 +140,9 @@ change .github/actions/cargo-download-cache/action.yml
 expect application=true linux_inputs=true windows_inputs=true macos_inputs=true locale=true binstall=true packages_repository=true
 change scripts/check.rs
 expect configuration=true application=false windows_inputs=false linux_inputs=false macos_inputs=false
+change scripts/check-commands.sh
+expect configuration=true application=true browser=true install_docs=true linux_inputs=true \
+  macos_inputs=true packages_repository=true locale=true binstall=true homebrew=false
 
 # Any development-only dependency, not a list of Unicode package names.
 sed -i '/name = "devlib"/{n;s/1.0.0/2.0.0/;}' Cargo.lock
@@ -232,3 +236,25 @@ expect application=false packages=helper
 printf '\n[features]\nprivate = ["devlib/extra"]\n' >> crates/helper/Cargo.toml
 expect application=false packages=helper
 printf 'CI scope cases passed\n'
+
+# The release caller must check the supplied binary and tag, preserve both
+# transports and propagate driver errors even when saving the macOS logs.
+cp "$runner" scripts/check-commands.sh
+mkdir -p target/release captures
+cat > target/release/fastmash-corpus <<'DRIVER'
+#!/usr/bin/env bash
+printf '<%s>\n' "$@"
+exit "${DRIVER_STATUS:-0}"
+DRIVER
+chmod +x target/release/fastmash-corpus
+corpus=(bash scripts/check-commands.sh corpus 'installed binary' --version 1.2.3 --evidence-prefix captures/corpus- --logs)
+"${corpus[@]}" >/dev/null
+for mode in pipe file; do
+  args=(--binary 'installed binary' --expected-version 1.2.3)
+  if [[ $mode == file ]]; then args+=(--stdin-file); fi
+  args+=(--keep-going --evidence-dir "captures/corpus-$mode")
+  diff -u <(printf '<%s>\n' "${args[@]}") "captures/corpus-$mode.log"
+done
+if DRIVER_STATUS=17 "${corpus[@]}" >/dev/null; then exit 1; else [[ $? == 17 ]]; fi
+if bash scripts/check-commands.sh corpus '' --version 1.2.3 >/dev/null 2>&1; then exit 1; fi
+printf 'Corpus command cases passed\n'

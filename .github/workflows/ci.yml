@@ -33,6 +33,7 @@ jobs:
           fetch-depth: 2
       - name: Select affected checks
         id: scope
+        shell: bash
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PRIVATE: ${{ github.event.repository.private }}
@@ -41,8 +42,7 @@ jobs:
             git cat-file -e "$BASE_SHA^{commit}" || git fetch --no-tags --depth=1 origin "$BASE_SHA"
           fi
           bash .github/scripts/ci-scope.sh "$BASE_SHA" --github | tee "$RUNNER_TEMP/scope"
-          rustc --edition 2024 scripts/check.rs -o "$RUNNER_TEMP/select"
-          "$RUNNER_TEMP/select" --github < "$RUNNER_TEMP/scope" | tee -a "$GITHUB_OUTPUT"
+          bash scripts/check-commands.sh plan --github < "$RUNNER_TEMP/scope" | tee -a "$GITHUB_OUTPUT"
           version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml | head -1)
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
 
@@ -55,9 +55,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check workflow selection
         if: fromJSON(needs.changes.outputs.plan).steps.workflow
-        run: |
-          bash -n .github/scripts/*.sh
-          bash .github/scripts/test-ci-scope.sh
+        run: bash scripts/check-commands.sh workflow
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
@@ -74,33 +72,18 @@ jobs:
         with:
           tool: git-cliff@2.14.2
       - name: Check local validation selector
-        run: |
-          bash -n scripts/check.sh
-          rustfmt --edition 2024 --check scripts/check.rs
-          rustc --edition 2024 --test scripts/check.rs -o "$RUNNER_TEMP/check-selector"
-          "$RUNNER_TEMP/check-selector"
+        run: bash scripts/check-commands.sh selector
       - name: Check release tooling
         if: fromJSON(needs.changes.outputs.plan).steps.tooling
-        run: |
-          bash -n release/prepare-linux.sh release/build.sh release/train-pgo.sh release/check-crate-packages.sh release/publish-crates.sh release/changelog.sh
-          cargo fmt --manifest-path release/publication-test-server/Cargo.toml --check
-          cargo clippy --locked --manifest-path release/publication-test-server/Cargo.toml --target-dir target --bin fastmash-pgo-train --test pgo_training --test release_delivery --test ci_workflow -- -D warnings
-          cargo test --locked --manifest-path release/publication-test-server/Cargo.toml --target-dir target --test pgo_training --test release_delivery --test ci_workflow
-      - run: cargo fmt --all --check
+        run: bash scripts/check-commands.sh tooling
+      - run: bash scripts/check-commands.sh format
         if: fromJSON(needs.changes.outputs.plan).jobs.test
       - name: Lint affected packages
         if: fromJSON(needs.changes.outputs.plan).jobs.test
         env:
           APPLICATION: ${{ fromJSON(needs.changes.outputs.plan).steps.application }}
           PACKAGES: ${{ fromJSON(needs.changes.outputs.plan).packages }}
-        run: |
-          if [ "$APPLICATION" != false ]; then
-            cargo clippy --workspace --all-targets --locked -- -D warnings
-          else
-            for package in $PACKAGES; do
-              cargo clippy -p "$package" --all-targets --locked -- -D warnings
-            done
-          fi
+        run: bash scripts/check-commands.sh lint "$APPLICATION" "$PACKAGES"
 
   test:
     name: Test
@@ -122,37 +105,25 @@ jobs:
           pr-comment: false
       - name: Prepare installed verification tools
         if: fromJSON(needs.changes.outputs.plan).steps.verification
-        run: cargo build --locked --manifest-path release/publication-test-server/Cargo.toml --target-dir target --bins
+        run: bash scripts/check-commands.sh verification
+      - name: Build test launchers
+        if: fromJSON(needs.changes.outputs.plan).steps.launchers
+        run: bash scripts/check-commands.sh launchers
       - name: Test affected packages
         env:
-          LAUNCHERS: ${{ fromJSON(needs.changes.outputs.plan).steps.launchers }}
           APPLICATION: ${{ fromJSON(needs.changes.outputs.plan).steps.application }}
           PACKAGES: ${{ fromJSON(needs.changes.outputs.plan).packages }}
-        run: |
-          if [ "$APPLICATION" != false ]; then
-            cargo test --release --workspace --locked
-            cargo build --release --workspace --locked
-          else
-            if [ "$LAUNCHERS" = true ]; then
-              cargo build --release -p fastmash -p fastmash-corpus-driver --bins --locked
-            fi
-            for package in $PACKAGES; do
-              cargo test --release -p "$package" --locked
-            done
-          fi
+        run: bash scripts/check-commands.sh test "$APPLICATION" "$PACKAGES"
       - name: Test static Linux target
         if: fromJSON(needs.changes.outputs.plan).steps.corpus
         run: |
-          cargo test --release --workspace --locked --target x86_64-unknown-linux-musl
-          cargo build --release --workspace --locked --target x86_64-unknown-linux-musl
+          bash scripts/check-commands.sh workspace-test --target x86_64-unknown-linux-musl
+          bash scripts/check-commands.sh workspace-build --target x86_64-unknown-linux-musl
           cargo clippy -p fastmash --all-targets --locked --target x86_64-unknown-linux-musl -- -D warnings
       # Exercise the static delivery target with both corpus transports.
       - name: Regression corpus
         if: fromJSON(needs.changes.outputs.plan).steps.corpus
-        run: |
-          version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml | head -n 1)
-          target/release/fastmash-corpus --binary target/x86_64-unknown-linux-musl/release/fastmash --expected-version "$version" --keep-going --evidence-dir "$RUNNER_TEMP/corpus/pipe"
-          target/release/fastmash-corpus --binary target/x86_64-unknown-linux-musl/release/fastmash --expected-version "$version" --stdin-file --keep-going --evidence-dir "$RUNNER_TEMP/corpus/file"
+        run: bash scripts/check-commands.sh corpus target/x86_64-unknown-linux-musl/release/fastmash --evidence-prefix "$RUNNER_TEMP/corpus/"
       - name: Retain corpus evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -286,10 +257,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Licence texts in the product package
-        run: |
-          cmp LICENSE-MIT crates/cli/LICENSE-MIT
-          cmp LICENSE-APACHE crates/cli/LICENSE-APACHE
+        id: deny
+        run: bash scripts/check-commands.sh licenses --github
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2
+        with:
+          manifest-path: ${{ steps.deny.outputs.manifest }}
+          arguments: ${{ steps.deny.outputs.arguments }}
+          command: ${{ steps.deny.outputs.command }}
 
   native:
     name: Native macOS

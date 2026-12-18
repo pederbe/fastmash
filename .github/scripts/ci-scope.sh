@@ -126,10 +126,14 @@ website = {
 server = "release/publication-test-server/"
 cache = ".github/actions/cargo-download-cache/action.yml"
 inputs = {p for p in paths if not p.endswith(".md")}
+# The shared runner supplies the workspace commands and the specialist suites.
+commands = "scripts/check-commands.sh" in inputs
+application |= commands
+configuration |= commands
 def matches(*names, prefixes=()):
     return bool(inputs.intersection(names)) or any(p.startswith(prefixes) for p in inputs)
 
-shared = matches(".github/workflows/release.yml", cache, server + "Cargo.toml",
+shared = commands or matches(".github/workflows/release.yml", cache, server + "Cargo.toml",
                  server + "Cargo.lock", server + "src/lib.rs", server + "src/bytes.rs")
 archive = matches(server + "src/bin/fastmash-check-archive.rs")
 installed = matches("release/check-installed.sh", server + "src/installed.rs", server + "src/receipt.rs",
@@ -148,13 +152,13 @@ macos = shared or archive or installed or matches(
 windows = shared or archive or matches(
     server + "src/windows_archive.rs",
     prefixes=(".github/workflows/windows", ".github/scripts/windows-", "release/windows-"))
-repository = matches(cache,
+repository = commands or matches(cache,
     "release/package-repository.sh", "release/macos-archive.sh", "packaging/linux-source-test.rs",
     "release/publish-package-repository.sh", "release/package-publication-fixtures.sh",
     "release/test-package-publication.sh", "release/test-package-repository.sh",
     "release/check-installed.sh", "crates/cli/tests/release_installation.rs",
     prefixes=(".github/workflows/package-repository", "packaging/fedora/", server, "packaging/conda-forge/"))
-browser = bool(paths & (website | {".github/workflows/ci.yml", ".github/workflows/docs.yml"})) or any(
+browser = commands or bool(paths & (website | {".github/workflows/ci.yml", ".github/workflows/docs.yml"})) or any(
     p.startswith(("docs/", "site/", "scripts/demo/")) for p in paths)
 
 for path in inputs:
@@ -179,11 +183,11 @@ if sys.argv[2] in {"--github", "--local"}:
     for key, selected in {
         "linux_inputs": linux, "macos_inputs": macos, "windows_inputs": windows,
         "browser": browser, "packages_repository": repository, "license_inputs": "deny.toml" in paths,
-        "install_docs": "docs/src/install.md" in paths,
+        "install_docs": commands or "docs/src/install.md" in paths,
         "homebrew": matches(".github/workflows/homebrew.yml", prefixes=("packaging/homebrew/",)),
-        "locale": matches(".github/workflows/locale-reference.yml", "data/locales/collation-candidates.json",
+        "locale": commands or matches(".github/workflows/locale-reference.yml", "data/locales/collation-candidates.json",
                           "deny.toml", cache, prefixes=("tools/icu-exemplars/",)),
-        "binstall": installed or matches(cache, ".github/workflows/cargo-binstall.yml"),
+        "binstall": commands or installed or matches(cache, ".github/workflows/cargo-binstall.yml"),
     }.items():
         print(f"{key}={str(selected).lower()}")
 PY
