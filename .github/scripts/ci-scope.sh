@@ -62,6 +62,8 @@ configuration = False
 affected = set()
 if base:
     diff = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z", base, "--"])
+    if sys.argv[2] == "--local":
+        diff += subprocess.check_output(["git", "ls-files", "--others", "--exclude-standard", "-z"])
     paths = set(diff.decode().split("\0")) - {""}
     before, after = workspace(base), workspace("")
     old_lock, new_lock = read(base, "Cargo.lock"), read("", "Cargo.lock")
@@ -173,7 +175,7 @@ for path in inputs:
 print(f"application={str(bool(application)).lower()}")
 print(f"configuration={str(configuration).lower()}")
 print("packages=" + " ".join(sorted(affected - {""})))
-if sys.argv[2] == "--github":
+if sys.argv[2] in {"--github", "--local"}:
     for key, selected in {
         "linux_inputs": linux, "macos_inputs": macos, "windows_inputs": windows,
         "browser": browser, "packages_repository": repository, "license_inputs": "deny.toml" in paths,

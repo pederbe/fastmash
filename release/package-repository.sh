@@ -53,7 +53,7 @@ rpmdb=$work/rpmdb
 mkdir "$rpmdb"
 rpmkeys --dbpath "$rpmdb" --import "$public_key"
 rpm_signed() { # RPM: signed by the release key, with intact digests
-    rpmkeys --dbpath "$rpmdb" --checksig "$1" | grep -q ': digests signatures OK$'
+    rpmkeys --dbpath "$rpmdb" --checksig "$1" | grep ': digests signatures OK$' >/dev/null
 }
 # RPM 6 renamed PAYLOADDIGEST to PAYLOADSHA256. Query the installed tool's
 # supported tags so both current and older supported RPMs check real digests.
