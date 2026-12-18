@@ -24,18 +24,21 @@ jobs:
     runs-on: ubuntu-26.04
     permissions:
       contents: read
-      pull-requests: read
     outputs:
       application: ${{ steps.scope.outputs.application }}
       packages: ${{ steps.scope.outputs.packages }}
       configuration: ${{ steps.scope.outputs.configuration }}
-      release_inputs: ${{ steps.paths.outputs.release_inputs }}
+      license_inputs: ${{ steps.scope.outputs.license_inputs }}
+      linux_inputs: ${{ steps.scope.outputs.linux_inputs }}
+      macos_inputs: ${{ steps.scope.outputs.macos_inputs }}
+      windows_inputs: ${{ steps.scope.outputs.windows_inputs }}
       tag: ${{ steps.scope.outputs.tag }}
-      homebrew: ${{ steps.paths.outputs.homebrew }}
-      locale: ${{ steps.paths.outputs.locale }}
-      packages_repository: ${{ steps.paths.outputs.packages_repository }}
-      binstall: ${{ steps.paths.outputs.binstall }}
-      browser: ${{ steps.paths.outputs.browser }}
+      homebrew: ${{ steps.scope.outputs.homebrew }}
+      locale: ${{ steps.scope.outputs.locale }}
+      packages_repository: ${{ steps.scope.outputs.packages_repository }}
+      binstall: ${{ steps.scope.outputs.binstall }}
+      browser: ${{ steps.scope.outputs.browser }}
+      install_docs: ${{ steps.scope.outputs.install_docs }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,66 +51,11 @@ jobs:
           if [ -n "$BASE_SHA" ]; then
             git cat-file -e "$BASE_SHA^{commit}" || git fetch --no-tags --depth=1 origin "$BASE_SHA"
           fi
-          bash .github/scripts/ci-scope.sh "$BASE_SHA" | tee "$RUNNER_TEMP/scope"
+          bash .github/scripts/ci-scope.sh "$BASE_SHA" --github | tee "$RUNNER_TEMP/scope"
           grep -q '^packages=' "$RUNNER_TEMP/scope"
           cat "$RUNNER_TEMP/scope" >> "$GITHUB_OUTPUT"
           version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml | head -1)
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
-      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
-        id: paths
-        with:
-          filters: |
-            browser:
-              - 'docs/**'
-              - 'ARCHITECTURE.md'
-              - 'GLOSSARY.md'
-              - 'TESTING.md'
-              - 'site/**'
-              - 'scripts/demo/**'
-              - 'scripts/build_site.sh'
-              - 'scripts/build_site.py'
-              - 'scripts/test_build_site.py'
-              - 'scripts/check_public_references.py'
-              - 'scripts/test_check_public_references.py'
-              - 'scripts/benchmark_chart.py'
-              - 'scripts/test_landing_page.mjs'
-              - 'scripts/test_docs.mjs'
-              - 'package.json'
-              - 'package-lock.json'
-              - 'wrangler.jsonc'
-              - '.github/workflows/ci.yml'
-              - '.github/workflows/docs.yml'
-            release_inputs:
-              - 'release/**'
-              - '.github/workflows/macos*.yml'
-              - '.github/workflows/windows*.yml'
-              - '.github/workflows/linux-release.yml'
-              - '.github/workflows/release.yml'
-            homebrew:
-              - '.github/workflows/homebrew.yml'
-              - 'packaging/homebrew/**'
-            binstall:
-              - '.github/actions/cargo-download-cache/action.yml'
-              - '.github/workflows/cargo-binstall.yml'
-            locale:
-              - '.github/workflows/locale-reference.yml'
-              - 'tools/icu-exemplars/**'
-              - 'data/locales/collation-candidates.json'
-              - 'deny.toml'
-            packages_repository:
-              - '.github/workflows/package-repository*.yml'
-              - 'release/package-repository.sh'
-              - 'release/macos-archive.sh'
-              - 'packaging/linux-source-test.rs'
-              - 'packaging/fedora/**'
-              - 'release/publish-package-repository.sh'
-              - 'release/package-publication-fixtures.sh'
-              - 'release/test-package-publication.sh'
-              - 'release/test-package-repository.sh'
-              - 'release/check-installed.sh'
-              - 'crates/cli/tests/release_installation.rs'
-              - 'release/publication-test-server/**'
-              - 'packaging/conda-forge/**'
 
   # Missing filter output runs the checks.
   check:
@@ -196,7 +144,7 @@ jobs:
           cache-executables: true
           pr-comment: false
       - name: Prepare installed verification tools
-        if: needs.changes.outputs.application != 'false' || contains(format(' {0} ', needs.changes.outputs.packages), ' fastmash ')
+        if: needs.changes.outputs.application != 'false' || contains(format(' {0} ', needs.changes.outputs.packages), ' fastmash ') || contains(format(' {0} ', needs.changes.outputs.packages), ' fastmash-corpus-driver ')
         run: cargo build --locked --manifest-path release/publication-test-server/Cargo.toml --target-dir target --bins
       - name: Test affected packages
         env:
@@ -207,22 +155,24 @@ jobs:
             cargo test --release --workspace --locked
             cargo build --release --workspace --locked
           else
-            for package in $PACKAGES; do
-              if [ "$package" = fastmash ]; then
+            case " $PACKAGES " in
+              *" fastmash "*|*" fastmash-corpus-driver "*)
                 cargo build --release -p fastmash -p fastmash-corpus-driver --bins --locked
-              fi
+                ;;
+            esac
+            for package in $PACKAGES; do
               cargo test --release -p "$package" --locked
             done
           fi
       - name: Test static Linux target
-        if: needs.changes.outputs.application != 'false'
+        if: needs.changes.outputs.application != 'false' || contains(format(' {0} ', needs.changes.outputs.packages), ' fastmash-corpus-driver ')
         run: |
           cargo test --release --workspace --locked --target x86_64-unknown-linux-musl
           cargo build --release --workspace --locked --target x86_64-unknown-linux-musl
           cargo clippy -p fastmash --all-targets --locked --target x86_64-unknown-linux-musl -- -D warnings
       # Exercise the static delivery target with both corpus transports.
       - name: Regression corpus
-        if: needs.changes.outputs.application != 'false'
+        if: needs.changes.outputs.application != 'false' || contains(format(' {0} ', needs.changes.outputs.packages), ' fastmash-corpus-driver ')
         run: |
           version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml | head -n 1)
           target/release/fastmash-corpus --binary target/x86_64-unknown-linux-musl/release/fastmash --expected-version "$version" --keep-going --evidence-dir "$RUNNER_TEMP/corpus/pipe"
@@ -244,7 +194,9 @@ jobs:
       !cancelled() &&
       (github.event_name == 'workflow_dispatch' ||
        (!github.event.repository.private &&
-        (needs.changes.outputs.application != 'false' || needs.changes.outputs.configuration == 'true' ||
+        (needs.changes.outputs.application != 'false' || needs.changes.outputs.windows_inputs != 'false' ||
+         contains(format(' {0} ', needs.changes.outputs.packages), ' fastmash ') ||
+         contains(format(' {0} ', needs.changes.outputs.packages), ' fastmash-license-notices ') ||
          contains(format(' {0} ', needs.changes.outputs.packages), ' fastmash-corpus-driver '))))
     runs-on: windows-2025
     steps:
@@ -368,7 +320,8 @@ jobs:
       !cancelled() &&
       (github.event_name == 'workflow_dispatch' ||
        (!github.event.repository.private &&
-        (needs.changes.outputs.application != 'false' || needs.changes.outputs.packages != '')))
+        (needs.changes.outputs.application != 'false' || needs.changes.outputs.packages != '' ||
+         needs.changes.outputs.license_inputs != 'false')))
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -385,8 +338,10 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (!github.event.repository.private &&
        (needs.changes.outputs.application != 'false' ||
+        contains(format(' {0} ', needs.changes.outputs.packages), ' fastmash ') ||
         contains(format(' {0} ', needs.changes.outputs.packages), ' fastmash-corpus-driver ') ||
-        (needs.changes.outputs.configuration == 'true' && needs.changes.outputs.release_inputs != 'false')))
+        contains(format(' {0} ', needs.changes.outputs.packages), ' fastmash-license-notices ') ||
+        needs.changes.outputs.macos_inputs != 'false'))
     uses: ./.github/workflows/macos.yml
     permissions:
       contents: read
@@ -397,8 +352,8 @@ jobs:
     needs: changes
     if: >-
       !github.event.repository.private &&
-      needs.changes.outputs.configuration == 'true' &&
-      needs.changes.outputs.release_inputs != 'false'
+      (github.event_name == 'workflow_dispatch' || needs.changes.outputs.linux_inputs != 'false' ||
+       contains(format(' {0} ', needs.changes.outputs.packages), ' fastmash-license-notices '))
     uses: ./.github/workflows/linux-release.yml
     with:
       tag: ${{ needs.changes.outputs.tag }}
@@ -408,6 +363,7 @@ jobs:
     uses: ./.github/workflows/docs.yml
     with:
       browser: ${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.browser != 'false' }}
+      install_docs: ${{ needs.changes.outputs.install_docs != 'false' }}
 
   homebrew:
     needs: changes
@@ -466,16 +422,21 @@ jobs:
             (.changes.outputs.packages // "" | split(" ")) as $packages |
             ($manual or $app or ($packages | length > 0)) as $test |
             ($packages | index("fastmash-corpus-driver") != null) as $driver |
-            ($manual or $app or $config or $driver) as $windows |
+            ($packages | index("fastmash-license-notices") != null) as $notices |
+            ($manual or $app or $driver or $notices or ($packages | index("fastmash") != null)) as $platform |
+            flag("license_inputs") as $license |
+            flag("windows_inputs") as $win |
+            flag("macos_inputs") as $mac |
+            flag("linux_inputs") as $linux |
+            ($platform or $win) as $windows |
             flag("browser") as $browser |
-            flag("release_inputs") as $inputs |
-            ($config and $inputs) as $release |
+            flag("install_docs") as $install_docs |
             {
               changes: true, documentation: true,
-              check: ($test or $config), test: $test, licenses: $test,
+              check: ($test or $config), test: $test, licenses: ($test or $license),
               "windows-backend": $windows, "windows-archive": $windows,
-              profiling: ($manual or $app), native: ($manual or $app or $driver or $release),
-              "release-linux": ($release and env.PRIVATE == "false"),
+              profiling: ($manual or $app), native: ($platform or $mac),
+              "release-linux": (($manual or $linux or $notices) and env.PRIVATE == "false"),
               homebrew: ($manual or flag("homebrew")), locale: ($manual or flag("locale")),
               "packages-repository": ($manual or flag("packages_repository")),
               binstall: ($manual or flag("binstall"))

@@ -9,6 +9,10 @@ on:
   workflow_dispatch:
   workflow_call:
     inputs:
+      install_docs:
+        description: Test the documented archive installation commands
+        type: boolean
+        default: false
       browser:
         description: Check website interactions and demo rendering
         type: boolean
@@ -39,6 +43,9 @@ jobs:
           python3 -B scripts/check_public_references.py
       - name: Check user documentation for release numbers
         run: cargo test --locked -p fastmash --test documentation
+      - name: Check documented archive installation and updates
+        if: inputs.install_docs || github.event_name == 'workflow_dispatch'
+        run: cargo test --locked -p fastmash --test archive_installation documented_archive_method_installs_and_updates_the_extracted_executable -- --exact
       # The deploy build: pinned mdBook, committed diagram renders (a missing
       # or unused render fails), landing page and install.sh at the root.
       - run: bash scripts/build_site.sh --cloudflare

@@ -15,6 +15,8 @@ printf '[package]\nname = "helper"\nversion = "1.0.0"\n[dependencies]\ncommon = 
 touch crates/app/src/lib.rs crates/helper/src/lib.rs .github/workflows/ci.yml release/publication-test-server/tests/release_delivery.rs scripts/build_site.py
 touch packaging/homebrew/fastmash.rb release/publication-test-server/Cargo.toml
 touch .github/workflows/homebrew.yml .github/workflows/macos.yml
+touch crates/helper/README.md
+printf 'original\n' > crates/helper/src/moved.rs
 printf 'FROM ubuntu:old\n' > release/Containerfile
 touch release-plz.toml renovate.json release/changelog.sh .github/workflows/release-plz.yml
 cat > Cargo.lock <<'LOCK'
@@ -59,7 +61,7 @@ git commit -qm fixture
 base=$(git rev-parse HEAD)
 expect() {
   local output
-  output=$(bash "$scope" "$base")
+  output=$(bash "$scope" "$base" --github)
   for line in "$@"; do
     if ! grep -Fxq "$line" <<< "$output"; then
       printf 'Expected %s, got:\n%s\n' "$line" "$output" >&2
@@ -68,6 +70,53 @@ expect() {
   done
   git restore --source="$base" --staged --worktree .
 }
+
+change() {
+  mkdir -p "$(dirname "$1")"
+  printf 'changed\n' >> "$1"
+  git add -- "$1"
+}
+
+# Check both inclusion and exclusion for changes with a single owner.
+change crates/helper/README.md
+expect application=false packages= browser=false
+change docs/src/install.md
+expect application=false packages= install_docs=true browser=true
+git mv crates/helper/src/moved.rs site/moved.md
+expect application=false packages=helper browser=true
+change release/windows-archive.ps1
+expect application=false configuration=true windows_inputs=true macos_inputs=false linux_inputs=false
+change release/macos-archive.sh
+expect application=false macos_inputs=true windows_inputs=false linux_inputs=false packages_repository=true
+for path in release/build.sh release/train-pgo.sh release/package.sh .github/workflows/linux-release.yml; do
+  change "$path"
+  expect application=false linux_inputs=true windows_inputs=false macos_inputs=false
+done
+change release/check-installed.sh
+expect linux_inputs=true macos_inputs=true windows_inputs=false binstall=true packages_repository=true
+change .github/workflows/windows-install.yml
+change .github/workflows/macos.yml
+expect windows_inputs=true macos_inputs=true linux_inputs=false
+change release/publication-test-server/tests/ci_workflow.rs
+expect configuration=true packages_repository=true windows_inputs=false linux_inputs=false macos_inputs=false
+change release/publication-test-server/src/bin/fastmash-check-archive.rs
+expect windows_inputs=true macos_inputs=true linux_inputs=false
+change release/publication-test-server/src/bin/fastmash-check-package-bytes.rs
+expect windows_inputs=false macos_inputs=true linux_inputs=true
+change release/publication-test-server/src/bin/fastmash-installed-platform-fixture.rs
+expect windows_inputs=false macos_inputs=false linux_inputs=true
+change packaging/homebrew/README.md
+expect homebrew=false application=false
+change packaging/fedora/fastmash.spec
+expect packages_repository=true application=false
+change deny.toml
+expect application=false license_inputs=true locale=true
+change data/locales/collation-candidates.json
+expect application=false packages=fastmash-locale-tools locale=true
+change .github/actions/cargo-download-cache/action.yml
+expect application=true linux_inputs=true windows_inputs=true macos_inputs=true locale=true binstall=true packages_repository=true
+change scripts/check.rs
+expect configuration=true application=false windows_inputs=false linux_inputs=false macos_inputs=false
 
 # Any development-only dependency, not a list of Unicode package names.
 sed -i '/name = "devlib"/{n;s/1.0.0/2.0.0/;}' Cargo.lock
@@ -91,7 +140,7 @@ printf '# installer workflow change\n' > .github/workflows/homebrew.yml
 printf '# archive builder change\n' > .github/workflows/macos.yml
 expect application=false configuration=true packages=
 printf 'FROM ubuntu:new\n' > release/Containerfile
-expect application=true configuration=true packages=
+expect application=false configuration=true packages= linux_inputs=true
 printf '// release tooling change\n' > release/publication-test-server/tests/release_delivery.rs
 expect application=false configuration=true packages=
 printf '# release configuration change\n' > release-plz.toml
@@ -99,7 +148,7 @@ expect application=false configuration=true packages=
 printf '# changelog formatter change\n' > release/changelog.sh
 expect application=false configuration=true packages=
 printf '{}\n' > renovate.json
-expect application=false configuration=true packages=
+expect application=false configuration=true packages= windows_inputs=false linux_inputs=false macos_inputs=false
 printf '# release workflow change\n' > .github/workflows/release-plz.yml
 expect application=false configuration=true packages=
 printf '# package signing change\n' > release/package-repository.sh

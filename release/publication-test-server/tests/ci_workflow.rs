@@ -492,7 +492,7 @@ fn required_ci_enforces_selected_jobs() {
                success: &str,
                override_result: Option<(&str, &str)>| {
         let flags = flags.split_whitespace().collect::<BTreeSet<_>>();
-        let mut outputs = "application configuration release_inputs homebrew locale packages_repository binstall browser".split_whitespace().map(|name| {
+        let mut outputs = "application configuration linux_inputs macos_inputs windows_inputs license_inputs homebrew locale packages_repository binstall browser install_docs".split_whitespace().map(|name| {
             format!(r#""{name}":"{}""#, flags.contains(name))
         }).collect::<Vec<_>>();
         outputs.push(format!(r#""packages":"{packages}""#));
@@ -529,12 +529,25 @@ fn required_ci_enforces_selected_jobs() {
     };
     for (flags, success) in [
         ("", "changes documentation"),
+        ("configuration", "changes documentation check"),
         (
-            "configuration",
+            "license_inputs locale",
+            "changes documentation licenses locale",
+        ),
+        (
+            "configuration linux_inputs",
+            "changes documentation check release-linux",
+        ),
+        (
+            "configuration macos_inputs",
+            "changes documentation check native",
+        ),
+        (
+            "configuration windows_inputs",
             "changes documentation check windows-backend windows-archive",
         ),
         (
-            "configuration release_inputs",
+            "configuration linux_inputs macos_inputs windows_inputs",
             "changes documentation check windows-backend windows-archive native release-linux",
         ),
         (
@@ -571,9 +584,19 @@ fn required_ci_enforces_selected_jobs() {
         ));
     }
     let packages = "changes documentation check test licenses";
-    assert!(run("pull_request", "", "fastmash", packages, None));
+    assert!(run(
+        "pull_request",
+        "",
+        "fastmash-locale-tools",
+        packages,
+        None
+    ));
     let driver_jobs = format!("{packages} windows-backend windows-archive native");
-    for affected in ["fastmash-corpus-driver", "fastmash fastmash-corpus-driver"] {
+    for affected in [
+        "fastmash",
+        "fastmash-corpus-driver",
+        "fastmash fastmash-corpus-driver",
+    ] {
         assert!(run("pull_request", "", affected, &driver_jobs, None));
         assert!(!run(
             "pull_request",
@@ -583,24 +606,86 @@ fn required_ci_enforces_selected_jobs() {
             Some(("native", "skipped"))
         ));
     }
-    let manual = jobs.replace(", ", " ").replace("release-linux", "");
+    let archives = format!("{driver_jobs} release-linux");
+    for job in [
+        "release-linux",
+        "native",
+        "windows-backend",
+        "windows-archive",
+    ] {
+        assert!(!run(
+            "pull_request",
+            "",
+            "fastmash-license-notices",
+            &archives,
+            Some((job, "skipped"))
+        ));
+    }
+    assert!(run(
+        "pull_request",
+        "",
+        "fastmash-license-notices",
+        &archives,
+        None
+    ));
+    let manual = jobs.replace(", ", " ");
     assert!(run("workflow_dispatch", "application", "", &manual, None));
 }
 
 #[test]
-fn native_macos_selects_the_corpus_driver_package() {
+fn platform_jobs_select_their_own_inputs_and_packages() {
     let workflow = workflow();
-    let condition = workflow
-        .split_once("\n  native:\n")
-        .unwrap()
-        .1
-        .split_once("    if: >-\n")
-        .unwrap()
-        .1
-        .split_once("    uses:")
-        .unwrap()
-        .0;
-    assert!(condition.contains(
-        "contains(format(' {0} ', needs.changes.outputs.packages), ' fastmash-corpus-driver ')"
-    ));
+    let package =
+        |name| format!("contains(format(' {{0}} ', needs.changes.outputs.packages), ' {name} ')");
+    for (job, platform) in [
+        ("native", "macos"),
+        ("windows-backend", "windows"),
+        ("release-linux", "linux"),
+    ] {
+        let condition = workflow
+            .split_once(&format!("\n  {job}:\n"))
+            .unwrap()
+            .1
+            .split_once("    if: >-\n")
+            .unwrap()
+            .1
+            .lines()
+            .take_while(|line| line.starts_with("      "))
+            .collect::<String>();
+        assert!(
+            condition.contains(&format!(
+                "needs.changes.outputs.{platform}_inputs != 'false'"
+            )),
+            "{job}"
+        );
+        assert!(!condition.contains("outputs.configuration"), "{job}");
+        assert!(
+            condition.contains(&package("fastmash-license-notices")),
+            "{job}"
+        );
+        if platform != "linux" {
+            assert!(condition.contains(&package("fastmash")), "{job}");
+            assert!(
+                condition.contains(&package("fastmash-corpus-driver")),
+                "{job}"
+            );
+        }
+    }
+    for step in [
+        "Prepare installed verification tools",
+        "Test static Linux target",
+        "Regression corpus",
+    ] {
+        let condition = workflow
+            .split_once(&format!("      - name: {step}\n"))
+            .unwrap()
+            .1
+            .lines()
+            .next()
+            .unwrap();
+        assert!(
+            condition.contains(&package("fastmash-corpus-driver")),
+            "{step}"
+        );
+    }
 }
