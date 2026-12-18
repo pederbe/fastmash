@@ -10,7 +10,7 @@ git init -q
 git config user.email fixture@example.invalid
 git config user.name fixture
 mkdir -p crates/app/src crates/helper/src .github/workflows release/publication-test-server/tests scripts/demo site packaging/homebrew
-printf '[workspace]\nmembers = ["crates/app", "crates/helper"]\n' > Cargo.toml
+printf '[workspace]\nmembers = ["crates/app", "crates/helper", "crates/driver"]\n' > Cargo.toml
 printf '[package]\nname = "fastmash"\nversion = "1.0.0"\n[dependencies]\ncommon = "1"\n' > crates/app/Cargo.toml
 printf '[package]\nname = "helper"\nversion = "1.0.0"\n[dependencies]\ncommon = "1"\ndevlib = "1"\n' > crates/helper/Cargo.toml
 touch crates/app/src/lib.rs crates/helper/src/lib.rs .github/workflows/ci.yml release/publication-test-server/tests/release_delivery.rs scripts/build_site.py
@@ -57,6 +57,21 @@ for path in "${website_paths[@]}"; do
 done
 touch scripts/application-tool.sh install.sh
 printf '# repository fixture\n' > release/package-repository.sh
+# Exercise the real local runner and planner without recursively running checks.
+# Keep traces outside the classifier's input, including untracked files.
+mkdir -p .github/scripts crates/driver/src
+cp "$scope" .github/scripts/
+cp "$(dirname "$runner")/check.sh" scripts/
+rustc --edition 2024 "$(dirname "$runner")/check.rs" -o .git/select
+cat > scripts/check-commands.sh <<'TRACE'
+set -eu
+if [[ $1 == plan ]]; then shift; exec .git/select "$@"; fi
+printf '%s' "$1" >> .git/calls
+shift
+for arg in "$@"; do printf '<%s>' "$arg" >> .git/calls; done
+printf '\n' >> .git/calls
+TRACE
+printf '[package]\nname = "fastmash-corpus-driver"\nversion = "1.0.0"\n' > crates/driver/Cargo.toml
 git add .
 git commit -qm fixture
 base=$(git rev-parse HEAD)
@@ -88,10 +103,35 @@ local_parity() {
     printf 'new\n' > "$path"
   done
   local_scope=$(bash "$scope" "$base" --local)
+  : > .git/calls
+  CHECK_BASE="$base" bash scripts/check.sh > .git/local-plan
   [[ $(git write-tree) == "$index" ]]
   git add -- "$@"
   ci_scope=$(bash "$scope" "$base" --github)
   diff -u <(printf '%s\n' "$ci_scope") <(printf '%s\n' "$local_scope")
+  # Compare dispatch (including argument boundaries and duplicates) with the
+  # public PR plan. Selector always runs locally. The repository suite covers
+  # tooling, and workspace commands ignore the affected package list.
+  local plan
+  plan=$(PRIVATE=false GITHUB_EVENT_NAME=pull_request .git/select --github <<< "$ci_scope")
+  jq -r '
+    .jobs as $j | .steps as $s |
+    (if $s.application then "<true><>" else "<false><\(.packages)>" end) as $args |
+    "selector",
+    (if $s.workflow then "workflow" else empty end),
+    (if $j["packages-repository"] then "packages-repository" elif $s.tooling then "tooling" else empty end),
+    (if $s.verification then "verification" else empty end),
+    (if $s.launchers then "launchers" else empty end),
+    (if $j.check and $j.test then "format", "lint"+$args else empty end),
+    (if $j.test then "test"+$args else empty end),
+    (if $s.corpus then "corpus" else empty end),
+    (if $j.licenses then "licenses" else empty end),
+    (if $j.locale then "locale" else empty end),
+    (if $j.documentation then "website", "links" else empty end),
+    (if $s.install_docs then "install-docs" else empty end),
+    (if $s.browser then "browser" else empty end)
+  ' <<< "${plan#plan=}" > .git/expected
+  diff -u .git/expected .git/calls
   git restore --source="$base" --staged --worktree .
 }
 local_parity crates/helper/src/new.rs
@@ -99,6 +139,9 @@ local_parity crates/helper/new.md
 local_parity release/windows-install.ps1 docs/src/install.md crates/app/src/new.rs
 local_parity .github/workflows/docs.yml packaging/homebrew/new.rb
 local_parity tools/icu-exemplars/src/main.rs deny.toml
+local_parity crates/driver/src/new.rs crates/helper/src/new.rs
+local_parity release/macos-archive.sh scripts/test_docs.mjs
+local_parity crates/app/src/new.rs
 
 # Check both inclusion and exclusion for changes with a single owner.
 change crates/helper/README.md
@@ -258,3 +301,33 @@ done
 if DRIVER_STATUS=17 "${corpus[@]}" >/dev/null; then exit 1; else [[ $? == 17 ]]; fi
 if bash scripts/check-commands.sh corpus '' --version 1.2.3 >/dev/null 2>&1; then exit 1; fi
 printf 'Corpus command cases passed\n'
+
+# Hosted actions take strings from step outputs. Compare them with what
+# reaches the local executables, including both dependency manifests.
+(
+  cargo() {
+    if [[ $1 == deny ]]; then printf '<%s>\n' "$@"; fi
+  }
+  lychee() { printf '<%s>\n' "$@"; }
+  export -f cargo lychee
+  touch LICENSE-{MIT,APACHE}
+  mkdir -p crates/cli
+  cp LICENSE-{MIT,APACHE} crates/cli/
+  for check in licenses locale; do
+    : > .git/outputs
+    GITHUB_OUTPUT=.git/outputs bash scripts/check-commands.sh "$check" --github
+    manifest=$(sed -n 's/^manifest=//p' .git/outputs)
+    command=$(sed -n 's/^command=//p' .git/outputs)
+    read -ra args < <(sed -n 's/^arguments=//p' .git/outputs)
+    printf '<%s>\n' deny --manifest-path "${manifest:?}" "${args[@]}" "${command:?}" > .git/expected
+    bash scripts/check-commands.sh "$check" > .git/actual
+    diff -u .git/expected .git/actual
+  done
+  bash scripts/check-commands.sh link-args > .git/outputs
+  read -ra args < .git/outputs
+  (( ${#args[@]} > 0 ))
+  printf '<%s>\n' "${args[@]}" > .git/expected
+  bash scripts/check-commands.sh links > .git/actual
+  diff -u .git/expected .git/actual
+)
+printf 'Hosted action arguments match local commands\n'
