@@ -59,18 +59,8 @@ fn package_only_cli_tests_prepare_the_corpus_launchers() {
 }
 
 #[test]
-fn local_and_hosted_checks_use_the_shared_commands() {
-    let local = fs::read_to_string(root().join("scripts/check.sh")).unwrap();
-    assert!(local.contains("bash scripts/check-commands.sh \"$@\""));
-    assert!(local.contains("run_check \"$check\""));
+fn platform_workflows_use_the_shared_commands() {
     for (file, commands) in [
-        (
-            "ci",
-            "plan selector workflow tooling format lint verification launchers test corpus licenses",
-        ),
-        ("docs", "website install-docs browser link-args"),
-        ("package-repository-checks", "packages-repository"),
-        ("locale-reference", "locale"),
         (
             "macos",
             "format lint package-lint package-test workspace-test workspace-build corpus",
@@ -736,26 +726,123 @@ fn every_job_consumes_its_own_plan_entry() {
             format!("    if: fromJSON(needs.changes.outputs.plan).jobs['{job}']")
         );
     }
-    for (name, key) in [
-        ("Prepare installed verification tools", "verification"),
-        ("Build test launchers", "launchers"),
-        ("Test static Linux target", "corpus"),
-        ("Regression corpus", "corpus"),
-        ("Check workflow selection", "workflow"),
-        ("Check release tooling", "tooling"),
-    ] {
-        let step = workflow
-            .split_once(&format!("      - name: {name}\n"))
-            .unwrap()
-            .1;
-        assert_eq!(
-            step.lines().next().unwrap(),
-            format!("        if: fromJSON(needs.changes.outputs.plan).steps.{key}")
-        );
-    }
     for input in ["browser", "install_docs"] {
         assert!(workflow.contains(&format!(
             "      {input}: ${{{{ fromJSON(needs.changes.outputs.plan).steps.{input} }}}}"
         )));
+    }
+}
+
+#[test]
+fn shared_commands_receive_their_plan_conditions_and_arguments() {
+    // Match each invocation inside its own job and step. A command in another
+    // job or a condition on an adjacent step must not satisfy this contract.
+    let ci = workflow();
+    let read = |file: &str| {
+        fs::read_to_string(root().join(format!(".github/workflows/{file}.yml"))).unwrap()
+    };
+    let docs = read("docs");
+    let locale = read("locale-reference");
+    let repository = read("package-repository-checks");
+    let job = |name: &str| {
+        let start = ci.split_once(&format!("\n  {name}:\n")).unwrap().1;
+        start.split("\n\n  ").next().unwrap()
+    };
+    let calls = |source: &str| {
+        let mut calls = Vec::new();
+        for step in source.split("\n      - ").skip(1) {
+            let condition = step
+                .lines()
+                .find_map(|line| line.trim().strip_prefix("if: "))
+                .unwrap_or("");
+            for line in step.lines() {
+                let line = line.trim().trim_start_matches("run: ");
+                let Some(command) = line.strip_prefix("bash scripts/check-commands.sh ") else {
+                    continue;
+                };
+                if command.starts_with("lint ") || command.starts_with("test ") {
+                    for binding in [
+                        "APPLICATION: ${{ fromJSON(needs.changes.outputs.plan).steps.application }}",
+                        "PACKAGES: ${{ fromJSON(needs.changes.outputs.plan).packages }}",
+                    ] {
+                        assert!(step.lines().any(|line| line.trim() == binding), "{step}");
+                    }
+                }
+                let key = if condition.is_empty() || condition.starts_with("inputs.") {
+                    condition
+                } else {
+                    condition
+                        .strip_prefix("fromJSON(needs.changes.outputs.plan).")
+                        .expect("expected a plan condition")
+                };
+                calls.push(format!("{key}: {command}"));
+            }
+        }
+        calls
+    };
+    assert_eq!(
+        calls(job("check")),
+        [
+            "steps.workflow: workflow",
+            ": selector",
+            "steps.tooling: tooling",
+            "jobs.test: format",
+            r#"jobs.test: lint "$APPLICATION" "$PACKAGES""#,
+        ]
+    );
+    assert_eq!(
+        calls(job("test")),
+        [
+            "steps.verification: verification",
+            "steps.launchers: launchers",
+            r#": test "$APPLICATION" "$PACKAGES""#,
+            "steps.corpus: workspace-test --target x86_64-unknown-linux-musl",
+            "steps.corpus: workspace-build --target x86_64-unknown-linux-musl",
+            r#"steps.corpus: corpus target/x86_64-unknown-linux-musl/release/fastmash --evidence-prefix "$RUNNER_TEMP/corpus/""#,
+        ]
+    );
+    assert_eq!(calls(job("licenses")), [": licenses --github"]);
+    assert_eq!(calls(&locale), [": locale --github"]);
+    assert_eq!(calls(&repository), [": packages-repository"]);
+    assert_eq!(
+        calls(&docs),
+        [
+            ": website --cloudflare",
+            "inputs.install_docs || github.event_name == 'workflow_dispatch': install-docs",
+            "inputs.browser || github.event_name == 'workflow_dispatch': browser",
+        ]
+    );
+    fn step<'a>(source: &'a str, marker: &str) -> &'a str {
+        source
+            .split("\n      - ")
+            .skip(1)
+            .find(|step| step.contains(marker))
+            .unwrap_or_else(|| panic!("missing step with {marker}"))
+    }
+    let changes = job("changes");
+    assert!(changes.contains("plan: ${{ steps.scope.outputs.plan }}"));
+    assert!(step(changes, "id: scope\n").contains(r#"bash scripts/check-commands.sh plan --github < "$RUNNER_TEMP/scope" | tee -a "$GITHUB_OUTPUT""#));
+    let links = step(&docs, "id: links\n");
+    assert!(links.contains("args=$(bash scripts/check-commands.sh link-args)"));
+    assert!(links.contains(r#"echo "args=$args" >> "$GITHUB_OUTPUT""#));
+    assert!(
+        step(&docs, "uses: lycheeverse/lychee-action@")
+            .contains("args: ${{ steps.links.outputs.args }}")
+    );
+    for (source, command) in [(job("licenses"), "licenses"), (&locale[..], "locale")] {
+        assert!(step(source, "id: deny\n").contains(&format!(
+            "run: bash scripts/check-commands.sh {command} --github"
+        )));
+        let action = step(source, "uses: EmbarkStudios/cargo-deny-action@");
+        for binding in [
+            "manifest-path: ${{ steps.deny.outputs.manifest }}",
+            "arguments: ${{ steps.deny.outputs.arguments }}",
+            "command: ${{ steps.deny.outputs.command }}",
+        ] {
+            assert!(
+                action.lines().any(|line| line.trim() == binding),
+                "{binding}"
+            );
+        }
     }
 }
