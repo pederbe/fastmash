@@ -3,8 +3,7 @@
 You can help by reporting compatibility differences, sharing real workloads,
 improving documentation or contributing code. Look for
 [`good first issue`](https://github.com/pederbe/fastmash/labels/good%20first%20issue)
-for a starting point. Discuss substantial changes in an issue before implementing
-them.
+for a starting point.
 
 Report bugs and feature requests through the
 [issue templates](https://github.com/pederbe/fastmash/issues/new/choose).
