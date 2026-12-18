@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Compare affected workspace packages and their locked dependencies, without a build.
 set -euo pipefail
-python3 - "${1:-}" <<'PY'
-import json
+python3 - "${1:-}" "${2:-}" <<'PY'
+
 import pathlib
 import subprocess
 import sys
@@ -56,11 +56,13 @@ def closure(lock, name, production=None):
             pending.extend(resolve(packages, dependency))
     return found
 
+paths = set()
 application = not base
 configuration = False
 affected = set()
 if base:
-    paths = subprocess.check_output(["git", "diff", "--name-only", "-z", base]).decode().split("\0")
+    diff = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z", base, "--"])
+    paths = set(diff.decode().split("\0")) - {""}
     before, after = workspace(base), workspace("")
     old_lock, new_lock = read(base, "Cargo.lock"), read("", "Cargo.lock")
     old_production = {m["package"]["name"]: m for m in before.values() if "package" in m}
@@ -72,9 +74,12 @@ if base:
     application = old_runtime != new_runtime
     for manifest in before.keys() | after.keys():
         old, new = before.get(manifest, {}), after.get(manifest, {})
-        name = new.get("package", old.get("package", {})).get("name", "")
+        if not new:
+            application = True
+            continue
+        name = new["package"]["name"]
         directory = str(pathlib.PurePosixPath(manifest).parent) + "/"
-        changed = any(path.startswith(directory) for path in paths)
+        changed = any(path.startswith(directory) and not path.endswith(".md") for path in paths)
         changed |= closure(old_lock, name) != closure(new_lock, name)
         if changed:
             affected.add(name)
@@ -106,38 +111,77 @@ if base:
                         for feature, values in document.get("features", {}).items()}
             application |= {k: v for k, v in shared_features(old).items() if v} != {
                 k: v for k, v in shared_features(new).items() if v}
-    for path in filter(None, paths):
-        if path.endswith(".md") or path.startswith(("docs/", ".github/ISSUE_TEMPLATE/")) or path == "Cargo.lock":
-            continue
-        if path == ".github/workflows/homebrew.yml":
-            continue  # Dedicated workflows check these inputs without application builds.
-        if path == "release/Containerfile":
-            application = True
-            configuration = True
-            continue
-        if path.startswith((".github/workflows/", ".github/scripts/", "release/publication-test-server/tests/")) or path in {
-            "release/prepare-linux.sh", "release/check-crate-packages.sh", "release/publish-crates.sh",
-            "release/changelog.sh",
-            "release/package-repository.sh",  # Dedicated package workflow verifies signing/installation.
-            "release/publication-test-server/Cargo.toml",
-            "release-plz.toml", "renovate.json",
-        }:
-            configuration = True
-        elif any(path.startswith(str(pathlib.PurePosixPath(m).parent) + "/") for m in after):
-            continue
-        elif path.startswith(("site/", "scripts/demo/")) or path in {
-            "scripts/build_site.sh", "scripts/build_site.py", "scripts/test_build_site.py",
-            "scripts/check_public_references.py", "scripts/test_check_public_references.py",
-            "scripts/benchmark_chart.py", "scripts/test_landing_page.mjs", "scripts/test_docs.mjs",
-            "package.json", "package-lock.json", "wrangler.jsonc",
-        }:
-            continue  # Website build, browser and rendering checks own these inputs.
-        elif path.startswith(("tools/icu-exemplars/", "packaging/homebrew/")):
-            continue  # Dedicated checks cover these inputs without application builds.
-        else:
-            application = True
+
+# Use the same base and both sides of renames for package and workflow inputs.
+# Keep the platform routes independent, including for mixed changes.
+website = {
+    "ARCHITECTURE.md", "GLOSSARY.md", "TESTING.md",
+    "scripts/build_site.sh", "scripts/build_site.py", "scripts/test_build_site.py",
+    "scripts/check_public_references.py", "scripts/test_check_public_references.py",
+    "scripts/benchmark_chart.py", "scripts/test_landing_page.mjs", "scripts/test_docs.mjs",
+    "package.json", "package-lock.json", "wrangler.jsonc",
+}
+server = "release/publication-test-server/"
+cache = ".github/actions/cargo-download-cache/action.yml"
+inputs = {p for p in paths if not p.endswith(".md")}
+def matches(*names, prefixes=()):
+    return bool(inputs.intersection(names)) or any(p.startswith(prefixes) for p in inputs)
+
+shared = matches(".github/workflows/release.yml", cache, server + "Cargo.toml",
+                 server + "Cargo.lock", server + "src/lib.rs", server + "src/bytes.rs")
+archive = matches(server + "src/bin/fastmash-check-archive.rs")
+installed = matches("release/check-installed.sh", server + "src/installed.rs", server + "src/receipt.rs",
+                    server + "src/bin/fastmash-check-installed.rs")
+linux = shared or installed or matches(
+    ".github/workflows/linux-release.yml", "release/Containerfile", "release/prepare-linux.sh",
+    "release/build.sh", "release/train-pgo.sh", "release/package.sh",
+    server + "src/bin/fastmash-pgo-train.rs", server + "src/bin/fastmash-check-package-bytes.rs",
+    server + "src/bin/fastmash-test-package-installation.rs", server + "src/packages.rs",
+    server + "src/notices.rs", server + "src/bin/fastmash-installed-platform-fixture.rs")
+macos = shared or archive or installed or matches(
+    "release/macos-archive.sh", "packaging/linux-source-test.rs", "packaging/conda-forge/run_test.rs",
+    server + "src/bin/fastmash-check-package-bytes.rs",
+    server + "tests/archive.rs", server + "tests/package_bytes.rs", server + "tests/source_package.rs",
+    prefixes=(".github/workflows/macos", server + "tests/support/"))
+windows = shared or archive or matches(
+    server + "src/windows_archive.rs",
+    prefixes=(".github/workflows/windows", ".github/scripts/windows-", "release/windows-"))
+repository = matches(cache,
+    "release/package-repository.sh", "release/macos-archive.sh", "packaging/linux-source-test.rs",
+    "release/publish-package-repository.sh", "release/package-publication-fixtures.sh",
+    "release/test-package-publication.sh", "release/test-package-repository.sh",
+    "release/check-installed.sh", "crates/cli/tests/release_installation.rs",
+    prefixes=(".github/workflows/package-repository", "packaging/fedora/", server, "packaging/conda-forge/"))
+browser = bool(paths & (website | {".github/workflows/ci.yml", ".github/workflows/docs.yml"})) or any(
+    p.startswith(("docs/", "site/", "scripts/demo/")) for p in paths)
+
+for path in inputs:
+    if path in {"Cargo.lock", "deny.toml"} or path in website or path.startswith((
+        "docs/", "site/", "scripts/demo/", ".github/ISSUE_TEMPLATE/", "tools/icu-exemplars/",
+        "packaging/homebrew/", "packaging/conda-forge/", "packaging/fedora/",
+    )) or path in {".github/workflows/homebrew.yml", ".github/FUNDING.yml", "packaging/linux-source-test.rs"}:
+        continue
+    if path.startswith((".github/workflows/", ".github/scripts/", "release/")) or path in {
+        "release-plz.toml", "renovate.json", ".github/dependency-pins.json", "scripts/check.rs", "scripts/check.sh",
+    }:
+        configuration = True
+    elif path.startswith("data/locales/"):
+        affected.add("fastmash-locale-tools")
+    elif not any(path.startswith(str(pathlib.PurePosixPath(m).parent) + "/") for m in after):
+        application = True
 
 print(f"application={str(bool(application)).lower()}")
 print(f"configuration={str(configuration).lower()}")
 print("packages=" + " ".join(sorted(affected - {""})))
+if sys.argv[2] == "--github":
+    for key, selected in {
+        "linux_inputs": linux, "macos_inputs": macos, "windows_inputs": windows,
+        "browser": browser, "packages_repository": repository, "license_inputs": "deny.toml" in paths,
+        "install_docs": "docs/src/install.md" in paths,
+        "homebrew": matches(".github/workflows/homebrew.yml", prefixes=("packaging/homebrew/",)),
+        "locale": matches(".github/workflows/locale-reference.yml", "data/locales/collation-candidates.json",
+                          "deny.toml", cache, prefixes=("tools/icu-exemplars/",)),
+        "binstall": installed or matches(cache, ".github/workflows/cargo-binstall.yml"),
+    }.items():
+        print(f"{key}={str(selected).lower()}")
 PY
