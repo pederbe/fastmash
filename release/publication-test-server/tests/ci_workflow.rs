@@ -16,79 +16,6 @@ fn workflow() -> String {
     fs::read_to_string(root().join(".github/workflows/ci.yml")).unwrap()
 }
 
-#[cfg(unix)]
-#[test]
-fn package_only_cli_tests_prepare_the_corpus_launchers() {
-    let workflow = workflow();
-    let steps = workflow
-        .split_once("      - name: Build test launchers\n")
-        .unwrap()
-        .1
-        .split_once("      - name: Test static Linux target")
-        .unwrap()
-        .0;
-    let mut script = String::from("cargo() { printf '%s\\n' \"$*\"; }\nexport -f cargo\n");
-    for command in steps
-        .lines()
-        .filter_map(|line| line.strip_prefix("        run: "))
-    {
-        assert!(command.starts_with("bash scripts/check-commands.sh "));
-        script.push_str(command);
-        script.push('\n');
-    }
-    let output = std::process::Command::new("bash")
-        .current_dir(root())
-        .args(["-e", "-o", "pipefail", "-c", &script])
-        .env("APPLICATION", "false")
-        .env("PACKAGES", "fastmash fastmash-corpus-driver")
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    let commands = String::from_utf8(output.stdout).unwrap();
-    let (builds, _) = commands
-        .split_once("test --locked --release -p fastmash\n")
-        .expect("the package-only job must run the CLI tests");
-    assert!(
-        builds.lines().any(|line| {
-            line.starts_with("build ") && line.contains("-p fastmash-corpus-driver")
-        }),
-        "the CLI tests need the corpus driver binaries before running: {commands}"
-    );
-    assert_eq!(commands.lines().count(), 3);
-    assert!(commands.ends_with("test --locked --release -p fastmash-corpus-driver\n"));
-}
-
-#[test]
-fn platform_workflows_use_the_shared_commands() {
-    for (file, commands) in [
-        (
-            "macos",
-            "format lint package-lint package-test workspace-test workspace-build corpus",
-        ),
-        ("macos-install", "verification corpus"),
-        ("linux-release", "verification workspace-test corpus"),
-        ("cargo-binstall", "verification"),
-    ] {
-        let source =
-            fs::read_to_string(root().join(format!(".github/workflows/{file}.yml"))).unwrap();
-        let calls: BTreeSet<_> = source
-            .lines()
-            .filter_map(|line| {
-                line.split_once("bash scripts/check-commands.sh ")?
-                    .1
-                    .split([' ', ')'])
-                    .next()
-            })
-            .collect();
-        for command in commands.split_whitespace() {
-            assert!(
-                calls.contains(command),
-                "{file} omitted shared command {command}"
-            );
-        }
-    }
-}
-
 #[cfg(target_os = "linux")]
 #[test]
 fn changelog_includes_installation_changes_without_expanding_commit_bodies() {
@@ -561,7 +488,15 @@ fn required_ci_enforces_selected_jobs() {
         if flags.contains("empty_packages") {
             json = json.replace("fastmash-locale-tools", "");
         }
-        let outputs = format!(r#""plan":{json:?}"#);
+        let mut outputs = format!(r#""plan":{json:?}"#);
+        if !flags.contains("missing_selector") {
+            let outcome = if flags.contains("skipped_selector") {
+                "skipped"
+            } else {
+                "success"
+            };
+            outputs.push_str(&format!(r#","selector":"{outcome}""#));
+        }
         let success = success.split_whitespace().collect::<BTreeSet<_>>();
         let data = jobs
             .split(", ")
@@ -628,6 +563,8 @@ fn required_ci_enforces_selected_jobs() {
         "invalid",
         "missing_step",
         "invalid_step",
+        "missing_selector",
+        "skipped_selector",
         "missing_packages",
     ] {
         assert!(
@@ -698,151 +635,4 @@ fn required_ci_enforces_selected_jobs() {
     ));
     let manual = jobs.replace(", ", " ");
     assert!(run("workflow_dispatch", "application", "", &manual, None));
-}
-
-#[test]
-fn every_job_consumes_its_own_plan_entry() {
-    let workflow = workflow();
-    let dependencies = workflow
-        .split_once("  ci:\n")
-        .unwrap()
-        .1
-        .split_once("    needs: [")
-        .unwrap()
-        .1
-        .split_once(']')
-        .unwrap()
-        .0;
-    for job in dependencies.split(", ").filter(|name| *name != "changes") {
-        let condition = workflow
-            .split_once(&format!("\n  {job}:\n"))
-            .unwrap()
-            .1
-            .lines()
-            .find(|line| line.starts_with("    if:"))
-            .unwrap();
-        assert_eq!(
-            condition,
-            format!("    if: fromJSON(needs.changes.outputs.plan).jobs['{job}']")
-        );
-    }
-    for input in ["browser", "install_docs"] {
-        assert!(workflow.contains(&format!(
-            "      {input}: ${{{{ fromJSON(needs.changes.outputs.plan).steps.{input} }}}}"
-        )));
-    }
-}
-
-#[test]
-fn shared_commands_receive_their_plan_conditions_and_arguments() {
-    // Match each invocation inside its own job and step. A command in another
-    // job or a condition on an adjacent step must not satisfy this contract.
-    let ci = workflow();
-    let read = |file: &str| {
-        fs::read_to_string(root().join(format!(".github/workflows/{file}.yml"))).unwrap()
-    };
-    let docs = read("docs");
-    let locale = read("locale-reference");
-    let repository = read("package-repository-checks");
-    let job = |name: &str| {
-        let start = ci.split_once(&format!("\n  {name}:\n")).unwrap().1;
-        start.split("\n\n  ").next().unwrap()
-    };
-    let calls = |source: &str| {
-        let mut calls = Vec::new();
-        for step in source.split("\n      - ").skip(1) {
-            let condition = step
-                .lines()
-                .find_map(|line| line.trim().strip_prefix("if: "))
-                .unwrap_or("");
-            for line in step.lines() {
-                let line = line.trim().trim_start_matches("run: ");
-                let Some(command) = line.strip_prefix("bash scripts/check-commands.sh ") else {
-                    continue;
-                };
-                if command.starts_with("lint ") || command.starts_with("test ") {
-                    for binding in [
-                        "APPLICATION: ${{ fromJSON(needs.changes.outputs.plan).steps.application }}",
-                        "PACKAGES: ${{ fromJSON(needs.changes.outputs.plan).packages }}",
-                    ] {
-                        assert!(step.lines().any(|line| line.trim() == binding), "{step}");
-                    }
-                }
-                let key = if condition.is_empty() || condition.starts_with("inputs.") {
-                    condition
-                } else {
-                    condition
-                        .strip_prefix("fromJSON(needs.changes.outputs.plan).")
-                        .expect("expected a plan condition")
-                };
-                calls.push(format!("{key}: {command}"));
-            }
-        }
-        calls
-    };
-    assert_eq!(
-        calls(job("check")),
-        [
-            "steps.workflow: workflow",
-            ": selector",
-            "steps.tooling: tooling",
-            "jobs.test: format",
-            r#"jobs.test: lint "$APPLICATION" "$PACKAGES""#,
-        ]
-    );
-    assert_eq!(
-        calls(job("test")),
-        [
-            "steps.verification: verification",
-            "steps.launchers: launchers",
-            r#": test "$APPLICATION" "$PACKAGES""#,
-            "steps.corpus: workspace-test --target x86_64-unknown-linux-musl",
-            "steps.corpus: workspace-build --target x86_64-unknown-linux-musl",
-            r#"steps.corpus: corpus target/x86_64-unknown-linux-musl/release/fastmash --evidence-prefix "$RUNNER_TEMP/corpus/""#,
-        ]
-    );
-    assert_eq!(calls(job("licenses")), [": licenses --github"]);
-    assert_eq!(calls(&locale), [": locale --github"]);
-    assert_eq!(calls(&repository), [": packages-repository"]);
-    assert_eq!(
-        calls(&docs),
-        [
-            ": website --cloudflare",
-            "inputs.install_docs || github.event_name == 'workflow_dispatch': install-docs",
-            "inputs.browser || github.event_name == 'workflow_dispatch': browser",
-        ]
-    );
-    fn step<'a>(source: &'a str, marker: &str) -> &'a str {
-        source
-            .split("\n      - ")
-            .skip(1)
-            .find(|step| step.contains(marker))
-            .unwrap_or_else(|| panic!("missing step with {marker}"))
-    }
-    let changes = job("changes");
-    assert!(changes.contains("plan: ${{ steps.scope.outputs.plan }}"));
-    assert!(step(changes, "id: scope\n").contains(r#"bash scripts/check-commands.sh plan --github < "$RUNNER_TEMP/scope" | tee -a "$GITHUB_OUTPUT""#));
-    let links = step(&docs, "id: links\n");
-    assert!(links.contains("args=$(bash scripts/check-commands.sh link-args)"));
-    assert!(links.contains(r#"echo "args=$args" >> "$GITHUB_OUTPUT""#));
-    assert!(
-        step(&docs, "uses: lycheeverse/lychee-action@")
-            .contains("args: ${{ steps.links.outputs.args }}")
-    );
-    for (source, command) in [(job("licenses"), "licenses"), (&locale[..], "locale")] {
-        assert!(step(source, "id: deny\n").contains(&format!(
-            "run: bash scripts/check-commands.sh {command} --github"
-        )));
-        let action = step(source, "uses: EmbarkStudios/cargo-deny-action@");
-        for binding in [
-            "manifest-path: ${{ steps.deny.outputs.manifest }}",
-            "arguments: ${{ steps.deny.outputs.arguments }}",
-            "command: ${{ steps.deny.outputs.command }}",
-        ] {
-            assert!(
-                action.lines().any(|line| line.trim() == binding),
-                "{binding}"
-            );
-        }
-    }
 }

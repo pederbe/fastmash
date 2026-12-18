@@ -1,5 +1,8 @@
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+#[path = "../.github/scripts/check_parity.rs"]
+mod check_parity;
 #[path = "../.github/scripts/check_plan.rs"]
 mod check_plan;
 use std::process::Command;
@@ -54,7 +57,6 @@ fn plan(scope: &str, all: bool) -> Vec<String> {
             checks.push(name.to_owned());
         }
     };
-    select(steps["workflow"], "workflow");
     // The full repository suite includes the focused tooling tests.
     select(steps["tooling"] && !jobs["packages-repository"], "tooling");
     select(jobs["packages-repository"], "packages-repository");
@@ -164,7 +166,6 @@ mod tests {
                 false
             ),
             [
-                "workflow",
                 "packages-repository",
                 "website",
                 "install-docs",
@@ -193,7 +194,6 @@ mod tests {
     fn no_base_selects_all_local_suites() {
         let checks = plan(&scope("", &[]), true);
         for name in [
-            "workflow",
             "packages-repository",
             "application",
             "corpus",

@@ -62,7 +62,6 @@ pub fn select(scope: &str, all: bool, private: bool) -> Plan<'_> {
     ]);
     let steps = Flags::from([
         ("application", application),
-        ("workflow", configuration),
         ("tooling", application || configuration),
         ("verification", application || launchers),
         ("launchers", !application && launchers),
