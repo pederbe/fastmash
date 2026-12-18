@@ -25,20 +25,8 @@ jobs:
     permissions:
       contents: read
     outputs:
-      application: ${{ steps.scope.outputs.application }}
-      packages: ${{ steps.scope.outputs.packages }}
-      configuration: ${{ steps.scope.outputs.configuration }}
-      license_inputs: ${{ steps.scope.outputs.license_inputs }}
-      linux_inputs: ${{ steps.scope.outputs.linux_inputs }}
-      macos_inputs: ${{ steps.scope.outputs.macos_inputs }}
-      windows_inputs: ${{ steps.scope.outputs.windows_inputs }}
+      plan: ${{ steps.scope.outputs.plan }}
       tag: ${{ steps.scope.outputs.tag }}
-      homebrew: ${{ steps.scope.outputs.homebrew }}
-      locale: ${{ steps.scope.outputs.locale }}
-      packages_repository: ${{ steps.scope.outputs.packages_repository }}
-      binstall: ${{ steps.scope.outputs.binstall }}
-      browser: ${{ steps.scope.outputs.browser }}
-      install_docs: ${{ steps.scope.outputs.install_docs }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,49 +35,42 @@ jobs:
         id: scope
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PRIVATE: ${{ github.event.repository.private }}
         run: |
           if [ -n "$BASE_SHA" ]; then
             git cat-file -e "$BASE_SHA^{commit}" || git fetch --no-tags --depth=1 origin "$BASE_SHA"
           fi
           bash .github/scripts/ci-scope.sh "$BASE_SHA" --github | tee "$RUNNER_TEMP/scope"
-          grep -q '^packages=' "$RUNNER_TEMP/scope"
-          cat "$RUNNER_TEMP/scope" >> "$GITHUB_OUTPUT"
+          rustc --edition 2024 scripts/check.rs -o "$RUNNER_TEMP/select"
+          "$RUNNER_TEMP/select" --github < "$RUNNER_TEMP/scope" | tee -a "$GITHUB_OUTPUT"
           version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml | head -1)
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
 
-  # Missing filter output runs the checks.
   check:
     name: Format and lint
     needs: changes
-    if: >-
-      !cancelled() &&
-      (github.event_name == 'workflow_dispatch' ||
-       (!github.event.repository.private &&
-        (needs.changes.outputs.application != 'false' || needs.changes.outputs.packages != '' || needs.changes.outputs.configuration == 'true')))
+    if: fromJSON(needs.changes.outputs.plan).jobs['check']
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check workflow selection
-        if: needs.changes.outputs.configuration == 'true'
+        if: fromJSON(needs.changes.outputs.plan).steps.workflow
         run: |
           bash -n .github/scripts/*.sh
           bash .github/scripts/test-ci-scope.sh
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
-        if: needs.changes.outputs.configuration == 'true' || needs.changes.outputs.application != 'false' || needs.changes.outputs.packages != ''
         with:
           toolchain: stable
           components: rustfmt, clippy
       - uses: ./.github/actions/cargo-download-cache
-        if: needs.changes.outputs.configuration == 'true' || needs.changes.outputs.application != 'false' || needs.changes.outputs.packages != ''
       - uses: kunobi-ninja/kache-action@66f8e9fa2c4dc1d4e3e1b2018a2cd8161ae41288 # v1
-        if: needs.changes.outputs.configuration == 'true' || needs.changes.outputs.application != 'false' || needs.changes.outputs.packages != ''
         with:
           version: v2.1.1
           cache-key-prefix: kache-${{ github.job }}
           cache-executables: true
           pr-comment: false
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
-        if: needs.changes.outputs.configuration == 'true' || needs.changes.outputs.application != 'false'
+        if: fromJSON(needs.changes.outputs.plan).steps.tooling
         with:
           tool: git-cliff@2.14.2
       - name: Check local validation selector
@@ -99,19 +80,19 @@ jobs:
           rustc --edition 2024 --test scripts/check.rs -o "$RUNNER_TEMP/check-selector"
           "$RUNNER_TEMP/check-selector"
       - name: Check release tooling
-        if: needs.changes.outputs.configuration == 'true' || needs.changes.outputs.application != 'false'
+        if: fromJSON(needs.changes.outputs.plan).steps.tooling
         run: |
           bash -n release/prepare-linux.sh release/build.sh release/train-pgo.sh release/check-crate-packages.sh release/publish-crates.sh release/changelog.sh
           cargo fmt --manifest-path release/publication-test-server/Cargo.toml --check
           cargo clippy --locked --manifest-path release/publication-test-server/Cargo.toml --target-dir target --bin fastmash-pgo-train --test pgo_training --test release_delivery --test ci_workflow -- -D warnings
           cargo test --locked --manifest-path release/publication-test-server/Cargo.toml --target-dir target --test pgo_training --test release_delivery --test ci_workflow
       - run: cargo fmt --all --check
-        if: needs.changes.outputs.application != 'false' || needs.changes.outputs.packages != ''
+        if: fromJSON(needs.changes.outputs.plan).jobs.test
       - name: Lint affected packages
-        if: needs.changes.outputs.application != 'false' || needs.changes.outputs.packages != ''
+        if: fromJSON(needs.changes.outputs.plan).jobs.test
         env:
-          APPLICATION: ${{ needs.changes.outputs.application }}
-          PACKAGES: ${{ needs.changes.outputs.packages }}
+          APPLICATION: ${{ fromJSON(needs.changes.outputs.plan).steps.application }}
+          PACKAGES: ${{ fromJSON(needs.changes.outputs.plan).packages }}
         run: |
           if [ "$APPLICATION" != false ]; then
             cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -124,11 +105,7 @@ jobs:
   test:
     name: Test
     needs: changes
-    if: >-
-      !cancelled() &&
-      (github.event_name == 'workflow_dispatch' ||
-       (!github.event.repository.private &&
-        (needs.changes.outputs.application != 'false' || needs.changes.outputs.packages != '')))
+    if: fromJSON(needs.changes.outputs.plan).jobs['test']
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -144,35 +121,34 @@ jobs:
           cache-executables: true
           pr-comment: false
       - name: Prepare installed verification tools
-        if: needs.changes.outputs.application != 'false' || contains(format(' {0} ', needs.changes.outputs.packages), ' fastmash ') || contains(format(' {0} ', needs.changes.outputs.packages), ' fastmash-corpus-driver ')
+        if: fromJSON(needs.changes.outputs.plan).steps.verification
         run: cargo build --locked --manifest-path release/publication-test-server/Cargo.toml --target-dir target --bins
       - name: Test affected packages
         env:
-          APPLICATION: ${{ needs.changes.outputs.application }}
-          PACKAGES: ${{ needs.changes.outputs.packages }}
+          LAUNCHERS: ${{ fromJSON(needs.changes.outputs.plan).steps.launchers }}
+          APPLICATION: ${{ fromJSON(needs.changes.outputs.plan).steps.application }}
+          PACKAGES: ${{ fromJSON(needs.changes.outputs.plan).packages }}
         run: |
           if [ "$APPLICATION" != false ]; then
             cargo test --release --workspace --locked
             cargo build --release --workspace --locked
           else
-            case " $PACKAGES " in
-              *" fastmash "*|*" fastmash-corpus-driver "*)
-                cargo build --release -p fastmash -p fastmash-corpus-driver --bins --locked
-                ;;
-            esac
+            if [ "$LAUNCHERS" = true ]; then
+              cargo build --release -p fastmash -p fastmash-corpus-driver --bins --locked
+            fi
             for package in $PACKAGES; do
               cargo test --release -p "$package" --locked
             done
           fi
       - name: Test static Linux target
-        if: needs.changes.outputs.application != 'false' || contains(format(' {0} ', needs.changes.outputs.packages), ' fastmash-corpus-driver ')
+        if: fromJSON(needs.changes.outputs.plan).steps.corpus
         run: |
           cargo test --release --workspace --locked --target x86_64-unknown-linux-musl
           cargo build --release --workspace --locked --target x86_64-unknown-linux-musl
           cargo clippy -p fastmash --all-targets --locked --target x86_64-unknown-linux-musl -- -D warnings
       # Exercise the static delivery target with both corpus transports.
       - name: Regression corpus
-        if: needs.changes.outputs.application != 'false' || contains(format(' {0} ', needs.changes.outputs.packages), ' fastmash-corpus-driver ')
+        if: fromJSON(needs.changes.outputs.plan).steps.corpus
         run: |
           version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml | head -n 1)
           target/release/fastmash-corpus --binary target/x86_64-unknown-linux-musl/release/fastmash --expected-version "$version" --keep-going --evidence-dir "$RUNNER_TEMP/corpus/pipe"
@@ -190,14 +166,7 @@ jobs:
     name: Windows unit and driver checks
     timeout-minutes: 30
     needs: changes
-    if: >-
-      !cancelled() &&
-      (github.event_name == 'workflow_dispatch' ||
-       (!github.event.repository.private &&
-        (needs.changes.outputs.application != 'false' || needs.changes.outputs.windows_inputs != 'false' ||
-         contains(format(' {0} ', needs.changes.outputs.packages), ' fastmash ') ||
-         contains(format(' {0} ', needs.changes.outputs.packages), ' fastmash-license-notices ') ||
-         contains(format(' {0} ', needs.changes.outputs.packages), ' fastmash-corpus-driver '))))
+    if: fromJSON(needs.changes.outputs.plan).jobs['windows-backend']
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -219,8 +188,7 @@ jobs:
 
   windows-archive:
     needs: [changes, windows-backend]
-    if: >-
-      !cancelled() && needs.windows-backend.result == 'success'
+    if: fromJSON(needs.changes.outputs.plan).jobs['windows-archive']
     uses: ./.github/workflows/windows.yml
     permissions:
       contents: read
@@ -231,10 +199,7 @@ jobs:
   profiling:
     name: Static profiling on ${{ matrix.os }}
     needs: changes
-    if: >-
-      !cancelled() &&
-      (github.event_name == 'workflow_dispatch' ||
-       (!github.event.repository.private && needs.changes.outputs.application != 'false'))
+    if: fromJSON(needs.changes.outputs.plan).jobs['profiling']
     strategy:
       fail-fast: false
       matrix:
@@ -316,12 +281,7 @@ jobs:
   licenses:
     name: Dependency licenses and advisories
     needs: changes
-    if: >-
-      !cancelled() &&
-      (github.event_name == 'workflow_dispatch' ||
-       (!github.event.repository.private &&
-        (needs.changes.outputs.application != 'false' || needs.changes.outputs.packages != '' ||
-         needs.changes.outputs.license_inputs != 'false')))
+    if: fromJSON(needs.changes.outputs.plan).jobs['licenses']
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -334,14 +294,7 @@ jobs:
   native:
     name: Native macOS
     needs: changes
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (!github.event.repository.private &&
-       (needs.changes.outputs.application != 'false' ||
-        contains(format(' {0} ', needs.changes.outputs.packages), ' fastmash ') ||
-        contains(format(' {0} ', needs.changes.outputs.packages), ' fastmash-corpus-driver ') ||
-        contains(format(' {0} ', needs.changes.outputs.packages), ' fastmash-license-notices ') ||
-        needs.changes.outputs.macos_inputs != 'false'))
+    if: fromJSON(needs.changes.outputs.plan).jobs['native']
     uses: ./.github/workflows/macos.yml
     permissions:
       contents: read
@@ -350,47 +303,37 @@ jobs:
   release-linux:
     name: Linux release artifacts
     needs: changes
-    if: >-
-      !github.event.repository.private &&
-      (github.event_name == 'workflow_dispatch' || needs.changes.outputs.linux_inputs != 'false' ||
-       contains(format(' {0} ', needs.changes.outputs.packages), ' fastmash-license-notices '))
+    if: fromJSON(needs.changes.outputs.plan).jobs['release-linux']
     uses: ./.github/workflows/linux-release.yml
     with:
       tag: ${{ needs.changes.outputs.tag }}
 
   documentation:
     needs: changes
+    if: fromJSON(needs.changes.outputs.plan).jobs['documentation']
     uses: ./.github/workflows/docs.yml
     with:
-      browser: ${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.browser != 'false' }}
-      install_docs: ${{ needs.changes.outputs.install_docs != 'false' }}
+      browser: ${{ fromJSON(needs.changes.outputs.plan).steps.browser }}
+      install_docs: ${{ fromJSON(needs.changes.outputs.plan).steps.install_docs }}
 
   homebrew:
     needs: changes
-    if: >-
-      !cancelled() && (github.event_name == 'workflow_dispatch' ||
-      needs.changes.outputs.homebrew != 'false')
+    if: fromJSON(needs.changes.outputs.plan).jobs['homebrew']
     uses: ./.github/workflows/homebrew.yml
 
   locale:
     needs: changes
-    if: >-
-      !cancelled() && (github.event_name == 'workflow_dispatch' ||
-      needs.changes.outputs.locale != 'false')
+    if: fromJSON(needs.changes.outputs.plan).jobs['locale']
     uses: ./.github/workflows/locale-reference.yml
 
   packages-repository:
     needs: changes
-    if: >-
-      !cancelled() && (github.event_name == 'workflow_dispatch' ||
-      needs.changes.outputs.packages_repository != 'false')
+    if: fromJSON(needs.changes.outputs.plan).jobs['packages-repository']
     uses: ./.github/workflows/package-repository-checks.yml
 
   binstall:
     needs: changes
-    if: >-
-      !cancelled() && (github.event_name == 'workflow_dispatch' ||
-      needs.changes.outputs.binstall != 'false')
+    if: fromJSON(needs.changes.outputs.plan).jobs['binstall']
     uses: ./.github/workflows/cargo-binstall.yml
     with:
       version: ''
@@ -407,43 +350,28 @@ jobs:
       - name: Require passing checks
         env:
           RESULTS: ${{ toJSON(needs) }}
-          EVENT: ${{ github.event_name }}
-          PRIVATE: ${{ github.event.repository.private }}
         run: |
           jq -e '
-            def flag($key):
-              .changes.outputs[$key] |
-              if . == "true" then true elif . == "false" then false
-              else error("Invalid selector: \($key)") end;
-
-            (env.EVENT == "workflow_dispatch") as $manual |
-            flag("application") as $app |
-            flag("configuration") as $config |
-            (.changes.outputs.packages // "" | split(" ")) as $packages |
-            ($manual or $app or ($packages | length > 0)) as $test |
-            ($packages | index("fastmash-corpus-driver") != null) as $driver |
-            ($packages | index("fastmash-license-notices") != null) as $notices |
-            ($manual or $app or $driver or $notices or ($packages | index("fastmash") != null)) as $platform |
-            flag("license_inputs") as $license |
-            flag("windows_inputs") as $win |
-            flag("macos_inputs") as $mac |
-            flag("linux_inputs") as $linux |
-            ($platform or $win) as $windows |
-            flag("browser") as $browser |
-            flag("install_docs") as $install_docs |
-            {
-              changes: true, documentation: true,
-              check: ($test or $config), test: $test, licenses: ($test or $license),
-              "windows-backend": $windows, "windows-archive": $windows,
-              profiling: ($manual or $app), native: ($platform or $mac),
-              "release-linux": (($manual or $linux or $notices) and env.PRIVATE == "false"),
-              homebrew: ($manual or flag("homebrew")), locale: ($manual or flag("locale")),
-              "packages-repository": ($manual or flag("packages_repository")),
-              binstall: ($manual or flag("binstall"))
-            } as $selected |
-            if keys != ($selected | keys) then error("Unexpected or missing CI jobs") else . end |
+            (.changes.outputs.plan | fromjson) as $plan |
+            $plan.jobs as $selected |
+            if ($plan.steps | keys) != [
+              "application", "browser", "corpus", "install_docs",
+              "launchers", "tooling", "verification", "workflow"
+            ] or any($plan.steps[]; type != "boolean") then
+              error("Invalid or missing check steps")
+            elif ($plan.packages | type) != "string" or
+              ($selected.test and ($plan.steps.application | not) and
+               ($plan.packages | test("\\S") | not)) then
+              error("Missing package selection")
+            else . end |
+            if keys != ($selected | keys) then error("Unexpected or missing CI jobs")
+            elif $selected.changes != true or $selected.documentation != true then
+              error("Missing mandatory check")
+            else . end |
             to_entries[] | .key as $job |
-            (if $selected[$job] then "success" else "skipped" end) as $expected |
+            (if $selected[$job] == true then "success"
+             elif $selected[$job] == false then "skipped"
+             else error("Invalid selector for \($job)") end) as $expected |
             if .value.result != $expected then
               error("\($job): expected \($expected), got \(.value.result)")
             else true end

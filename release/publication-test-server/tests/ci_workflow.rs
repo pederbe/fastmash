@@ -4,6 +4,10 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 
+#[cfg(unix)]
+#[path = "../../../.github/scripts/check_plan.rs"]
+mod check_plan;
+
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -28,6 +32,7 @@ fn package_only_cli_tests_prepare_the_corpus_launchers() {
     let output = std::process::Command::new("bash")
         .args(["-e", "-o", "pipefail", "-c", &script])
         .env("APPLICATION", "false")
+        .env("LAUNCHERS", "true")
         .env("PACKAGES", "fastmash fastmash-corpus-driver")
         .output()
         .unwrap();
@@ -492,11 +497,31 @@ fn required_ci_enforces_selected_jobs() {
                success: &str,
                override_result: Option<(&str, &str)>| {
         let flags = flags.split_whitespace().collect::<BTreeSet<_>>();
-        let mut outputs = "application configuration linux_inputs macos_inputs windows_inputs license_inputs homebrew locale packages_repository binstall browser install_docs".split_whitespace().map(|name| {
-            format!(r#""{name}":"{}""#, flags.contains(name))
-        }).collect::<Vec<_>>();
-        outputs.push(format!(r#""packages":"{packages}""#));
-        let outputs = outputs.join(",");
+        let mut scope = "application configuration linux_inputs macos_inputs windows_inputs license_inputs homebrew locale packages_repository binstall browser install_docs".split_whitespace().map(|name| {
+            format!("{name}={}\n", flags.contains(name))
+        }).collect::<String>();
+        scope.push_str(&format!("packages={packages}\n"));
+        let plan = check_plan::select(&scope, event == "workflow_dispatch", false);
+        let mut json = plan.json();
+        if flags.contains("missing") {
+            json = json.replace("\"native\"", "\"unknown\"");
+        }
+        if flags.contains("invalid") {
+            json = json.replace("\"native\":false", "\"native\":null");
+        }
+        if flags.contains("missing_step") {
+            json = json.replace("\"browser\"", "\"wrong_key\"");
+        }
+        if flags.contains("invalid_step") {
+            json = json.replace("\"corpus\":false", "\"corpus\":null");
+        }
+        if flags.contains("missing_packages") {
+            json = json.replace("\"packages\"", "\"wrong_key\"");
+        }
+        if flags.contains("empty_packages") {
+            json = json.replace("fastmash-locale-tools", "");
+        }
+        let outputs = format!(r#""plan":{json:?}"#);
         let success = success.split_whitespace().collect::<BTreeSet<_>>();
         let data = jobs
             .split(", ")
@@ -513,16 +538,7 @@ fn required_ci_enforces_selected_jobs() {
             .join(",");
         let output = std::process::Command::new("bash")
             .args(["-ec", &script])
-            .env("EVENT", event)
-            .env("PRIVATE", "false")
-            .env(
-                "RESULTS",
-                if flags.contains("missing") {
-                    format!("{{{data}}}").replace("\"application\"", "\"unknown\"")
-                } else {
-                    format!("{{{data}}}")
-                },
-            )
+            .env("RESULTS", format!("{{{data}}}"))
             .output()
             .unwrap();
         output.status.success()
@@ -567,13 +583,18 @@ fn required_ci_enforces_selected_jobs() {
             );
         }
     }
-    assert!(!run(
-        "pull_request",
+    for malformed in [
         "missing",
-        "",
-        "changes documentation",
-        None
-    ));
+        "invalid",
+        "missing_step",
+        "invalid_step",
+        "missing_packages",
+    ] {
+        assert!(
+            !run("pull_request", malformed, "", "changes documentation", None),
+            "{malformed}"
+        );
+    }
     for result in ["failure", "cancelled", "timed_out", ""] {
         assert!(!run(
             "pull_request",
@@ -584,6 +605,13 @@ fn required_ci_enforces_selected_jobs() {
         ));
     }
     let packages = "changes documentation check test licenses";
+    assert!(!run(
+        "pull_request",
+        "empty_packages",
+        "fastmash-locale-tools",
+        packages,
+        None
+    ));
     assert!(run(
         "pull_request",
         "",
@@ -633,59 +661,53 @@ fn required_ci_enforces_selected_jobs() {
 }
 
 #[test]
-fn platform_jobs_select_their_own_inputs_and_packages() {
+fn every_job_consumes_its_own_plan_entry() {
     let workflow = workflow();
-    let package =
-        |name| format!("contains(format(' {{0}} ', needs.changes.outputs.packages), ' {name} ')");
-    for (job, platform) in [
-        ("native", "macos"),
-        ("windows-backend", "windows"),
-        ("release-linux", "linux"),
-    ] {
+    let dependencies = workflow
+        .split_once("  ci:\n")
+        .unwrap()
+        .1
+        .split_once("    needs: [")
+        .unwrap()
+        .1
+        .split_once(']')
+        .unwrap()
+        .0;
+    for job in dependencies.split(", ").filter(|name| *name != "changes") {
         let condition = workflow
             .split_once(&format!("\n  {job}:\n"))
             .unwrap()
             .1
-            .split_once("    if: >-\n")
-            .unwrap()
-            .1
             .lines()
-            .take_while(|line| line.starts_with("      "))
-            .collect::<String>();
-        assert!(
-            condition.contains(&format!(
-                "needs.changes.outputs.{platform}_inputs != 'false'"
-            )),
-            "{job}"
-        );
-        assert!(!condition.contains("outputs.configuration"), "{job}");
-        assert!(
-            condition.contains(&package("fastmash-license-notices")),
-            "{job}"
-        );
-        if platform != "linux" {
-            assert!(condition.contains(&package("fastmash")), "{job}");
-            assert!(
-                condition.contains(&package("fastmash-corpus-driver")),
-                "{job}"
-            );
-        }
-    }
-    for step in [
-        "Prepare installed verification tools",
-        "Test static Linux target",
-        "Regression corpus",
-    ] {
-        let condition = workflow
-            .split_once(&format!("      - name: {step}\n"))
-            .unwrap()
-            .1
-            .lines()
-            .next()
+            .find(|line| line.starts_with("    if:"))
             .unwrap();
-        assert!(
-            condition.contains(&package("fastmash-corpus-driver")),
-            "{step}"
+        assert_eq!(
+            condition,
+            format!("    if: fromJSON(needs.changes.outputs.plan).jobs['{job}']")
         );
+    }
+    for (name, key) in [
+        ("Prepare installed verification tools", "verification"),
+        ("Test static Linux target", "corpus"),
+        ("Regression corpus", "corpus"),
+        ("Check workflow selection", "workflow"),
+        ("Check release tooling", "tooling"),
+    ] {
+        let step = workflow
+            .split_once(&format!("      - name: {name}\n"))
+            .unwrap()
+            .1;
+        assert_eq!(
+            step.lines().next().unwrap(),
+            format!("        if: fromJSON(needs.changes.outputs.plan).steps.{key}")
+        );
+    }
+    assert!(
+        workflow.contains("LAUNCHERS: ${{ fromJSON(needs.changes.outputs.plan).steps.launchers }}")
+    );
+    for input in ["browser", "install_docs"] {
+        assert!(workflow.contains(&format!(
+            "      {input}: ${{{{ fromJSON(needs.changes.outputs.plan).steps.{input} }}}}"
+        )));
     }
 }

@@ -1,9 +1,20 @@
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeMap;
+#[path = "../.github/scripts/check_plan.rs"]
+mod check_plan;
 use std::process::Command;
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--github") {
+        let scope = std::io::read_to_string(std::io::stdin()).unwrap();
+        let manual = std::env::var("GITHUB_EVENT_NAME").unwrap() == "workflow_dispatch";
+        let private = std::env::var("PRIVATE").unwrap().parse().unwrap();
+        println!(
+            "plan={}",
+            check_plan::select(&scope, manual, private).json()
+        );
+        return;
+    }
     let reference = std::env::var("CHECK_BASE").unwrap_or_else(|_| "origin/main".into());
     let base = Command::new("git")
         .args(["merge-base", "HEAD", &reference])
@@ -32,61 +43,42 @@ fn main() {
 // Paths and dependency ownership belong to ci-scope.sh. Translate its outputs
 // into Linux commands, and identify the remaining work for hosted runners.
 fn plan(scope: &str, all: bool) -> Vec<String> {
-    let mut fields: BTreeMap<_, _> = scope
-        .lines()
-        .map(|line| line.split_once('=').unwrap())
-        .collect();
-    let packages: Vec<_> = fields
-        .remove("packages")
-        .unwrap()
-        .split_whitespace()
-        .collect();
-    let mut flag = |name| match fields.remove(name) {
-        Some("true") => true,
-        Some("false") => all,
-        value => panic!("Invalid CI flag {name}: {value:?}"),
-    };
-    let app = flag("application");
-    let config = flag("configuration");
-    let repository = flag("packages_repository");
-    let cli = packages.contains(&"fastmash");
-    let driver = packages.contains(&"fastmash-corpus-driver");
-    let notices = packages.contains(&"fastmash-license-notices");
-    let native = app || cli || driver || notices;
+    let check_plan::Plan {
+        jobs,
+        steps,
+        packages,
+    } = check_plan::select(scope, all, false);
     let mut checks = Vec::new();
     let mut select = |enabled, name: &str| {
         if enabled {
             checks.push(name.to_owned());
         }
     };
-    select(config, "workflow");
-    select((app || config) && !repository, "tooling");
-    select(repository, "packages-repository");
-    select(app, "application");
-    if !app && !packages.is_empty() {
-        select(true, &format!("packages {}", packages.join(" ")));
+    select(steps["workflow"], "workflow");
+    // The full repository suite includes the focused tooling tests.
+    select(steps["tooling"] && !jobs["packages-repository"], "tooling");
+    select(jobs["packages-repository"], "packages-repository");
+    select(steps["verification"], "verification");
+    select(steps["launchers"], "launchers");
+    select(steps["application"], "application");
+    if jobs["test"] && !steps["application"] {
+        select(true, &format!("packages {packages}"));
     }
-    select(app || driver, "corpus");
-    select(
-        flag("license_inputs") || app || !packages.is_empty(),
-        "licenses",
-    );
-    let locale = flag("locale");
-    select(locale, "locale");
-    select(true, "website");
-    select(flag("install_docs"), "install-docs");
-    select(flag("browser"), "browser");
-
-    select(flag("linux_inputs") || notices, "CI release-linux");
-    select(flag("macos_inputs") || native, "CI macOS");
-    select(flag("windows_inputs") || native, "CI Windows");
-    select(app || driver, "CI static-linux");
-    select(app, "CI profiling");
-    select(repository, "CI package-publication");
-    select(locale, "CI ICU versions");
-    select(flag("homebrew"), "CI homebrew");
-    select(flag("binstall"), "CI binstall");
-    assert!(fields.is_empty(), "Unknown CI selectors: {fields:?}");
+    select(steps["corpus"], "corpus");
+    select(jobs["licenses"], "licenses");
+    select(jobs["locale"], "locale");
+    select(jobs["documentation"], "website");
+    select(steps["install_docs"], "install-docs");
+    select(steps["browser"], "browser");
+    select(jobs["release-linux"], "CI release-linux");
+    select(jobs["native"], "CI macOS");
+    select(jobs["windows-backend"], "CI Windows");
+    select(steps["corpus"], "CI static-linux");
+    select(jobs["profiling"], "CI profiling");
+    select(jobs["packages-repository"], "CI package-publication");
+    select(jobs["locale"], "CI ICU versions");
+    select(jobs["homebrew"], "CI homebrew");
+    select(jobs["binstall"], "CI binstall");
     checks
 }
 
@@ -124,6 +116,8 @@ mod tests {
         assert_eq!(
             plan(&scope("fastmash-corpus-driver", &[]), false),
             [
+                "verification",
+                "launchers",
                 "packages fastmash-corpus-driver",
                 "corpus",
                 "licenses",
@@ -182,6 +176,7 @@ mod tests {
             plan(&scope("fastmash", &["application"]), false),
             [
                 "tooling",
+                "verification",
                 "application",
                 "corpus",
                 "licenses",
