@@ -44,8 +44,7 @@ changes.
 - Match GNU datamash 1.9 by default. An intentional compatibility difference
   needs a reason and an entry in the differences guide in the same change.
 - Any change to printed numbers needs a new Numerical profile version and
-  independent verification. Discuss it in an issue first and name the profile
-  in the pull request.
+  independent verification. Name the profile in the pull request.
 - Performance-affecting runtime, dependency and build-recipe changes need
   before-and-after measurements against the previous accepted build on affected
   jobs and representative regression guards. A material regression needs a fix
