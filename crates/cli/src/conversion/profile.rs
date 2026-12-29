@@ -92,6 +92,37 @@ impl Profile {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Error {
+    UnsupportedProfile,
+    UnsupportedFormat,
+    InputCapacity,
+    OutputCapacity,
+    CoefficientCapacity,
+    IntermediateCapacity,
+    PowerCapacity,
+    ShiftCapacity,
+    InvalidView,
+    Allocation,
+    InternalInvariant,
+    Encoding(EncodingError),
+}
+
+impl From<EncodingError> for Error {
+    fn from(error: EncodingError) -> Self {
+        Self::Encoding(error)
+    }
+}
+
+pub(crate) fn copy_bytes(bytes: &[u8]) -> Result<Vec<u8>, Error> {
+    let mut result = Vec::new();
+    result
+        .try_reserve_exact(bytes.len())
+        .map_err(|_| Error::Allocation)?;
+    result.extend_from_slice(bytes);
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::Profile;
@@ -125,35 +156,4 @@ mod tests {
         let profile = Profile::new(b'.', b",", b"\x02\x02\x02\x03");
         assert_eq!(marks(profile, 5_000).matches(',').count(), 1_667);
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Error {
-    UnsupportedProfile,
-    UnsupportedFormat,
-    InputCapacity,
-    OutputCapacity,
-    CoefficientCapacity,
-    IntermediateCapacity,
-    PowerCapacity,
-    ShiftCapacity,
-    InvalidView,
-    Allocation,
-    InternalInvariant,
-    Encoding(EncodingError),
-}
-
-impl From<EncodingError> for Error {
-    fn from(error: EncodingError) -> Self {
-        Self::Encoding(error)
-    }
-}
-
-pub(crate) fn copy_bytes(bytes: &[u8]) -> Result<Vec<u8>, Error> {
-    let mut result = Vec::new();
-    result
-        .try_reserve_exact(bytes.len())
-        .map_err(|_| Error::Allocation)?;
-    result.extend_from_slice(bytes);
-    Ok(result)
 }
