@@ -9,10 +9,10 @@
   },
   "devDependencies": {
     "@mermaid-js/mermaid-cli": "^12.2.0",
-    "wrangler": "^4.176.2"
+    "wrangler": "^4.177.0"
   },
   "overrides": {
     "lodash-es": "^4.18.1",
-    "katex": "^0.19.1"
+    "katex": "^0.19.4"
   }
 }
