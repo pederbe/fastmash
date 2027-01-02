@@ -50,23 +50,6 @@
       "enabled": false
     },
     {
-      "description": "The macOS archive is built on the supported macOS 15 baseline and installed unchanged on 15 and 26. Advance this runner only when the archive compatibility contract changes (ADR 0011).",
-      "matchManagers": [
-        "github-actions"
-      ],
-      "matchDatasources": [
-        "github-runners"
-      ],
-      "matchPackageNames": [
-        "macos"
-      ],
-      "matchFileNames": [
-        ".github/workflows/macos.yml"
-      ],
-      "matchCurrentVersion": "/^15$/",
-      "enabled": false
-    },
-    {
       "description": "Ubuntu 24.04 supplies ICU 74 to exercise refusal of an unsupported reference version. Keep until another maintained environment covers that path.",
       "matchManagers": [
         "github-actions"

@@ -38,5 +38,5 @@ leave partial captures and return a nonzero status.
 A successful result checks this terminal-based late-input mechanism. The corpus
 driver uses native late-input checks for the retained fault cases. This example
 remains useful for investigating the mechanism separately and does not qualify
-a release. The native workflow checks macOS 15 and 26 with the latest stable
-Rust and retains their observations.
+a release. The native workflow checks macOS 26 with the latest stable
+Rust and retains its observations.

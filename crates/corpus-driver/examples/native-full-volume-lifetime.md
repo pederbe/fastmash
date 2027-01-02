@@ -50,6 +50,6 @@ the native image/device associations, including non-JSON property-list values.
 Text parsing or a cached disk identifier cannot establish the same current
 ownership.
 
-The native workflow runs on macOS 15 and 26 with the latest stable Rust. This
+The native workflow runs on macOS 26 with the latest stable Rust. This
 checks resource ownership for the native full-output mechanism used by the
 corpus driver. It does not qualify a release.

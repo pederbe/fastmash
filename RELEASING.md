@@ -56,7 +56,7 @@ Their scripts and workflow inputs define the current build commands.
   need not reproduce identical counts or bytes.
 - Native macOS release builds use a supported deployment target, remapped paths
   and two clean builds. Both executable builds must match. The same archive
-  must pass installation and command checks on both supported macOS baselines.
+  must pass installation and command checks on macOS 26.
 - Run workspace tests, independent numerical fixtures and both corpus input
   modes against the selected executable. Test archive/package extraction,
   installation, commands and removal. Dry-run the product source package before
@@ -243,14 +243,14 @@ gh workflow run macos.yml --ref YOUR_BRANCH -f release-archive=true
 
 Record the source revision and successful run. The candidate uses the final
 archive layout with `artifact_kind=release-candidate` in its provenance.
-Installation checks use the same archive on the supported native baselines,
+Installation checks use the same archive on macOS 26,
 including command tests, both corpus modes, sorting, spill and cleanup.
 A successful branch run is candidate evidence, not a published release.
 
 ### Deliver through the Release workflow
 
 Release stages and attests the native archive in a draft, then checks downloaded
-bytes once on each supported native baseline. Branch CI retains its separate
+bytes on macOS 26. Branch CI retains its separate
 candidate-installation round because no draft exists to download.
 
 The macOS checksum is frozen per run. Two clean builds establish within-run

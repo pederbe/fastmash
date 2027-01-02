@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build a native archive; release mode compares two clean executable builds.
 # Usage: bash release/macos-archive.sh OUTPUT_DIRECTORY [development|release]
-# Install and test the same archive bytes on macOS 15 and 26 before delivery.
+# Install and test the same archive bytes on macOS 26 before delivery.
 set -euo pipefail
 
 if [ "${1:-}" = --help ] || [ "${1:-}" = -h ]; then

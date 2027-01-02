@@ -41,7 +41,7 @@ jobs:
             installer-sha256: 1f72931713e9091478538c6c78c3f11f205b4f6f394f35e61835036b23929d2a
             # The documented commands from docs/src/install.md.
             bin-args: ''
-          - os: macos-15
+          - os: macos-26
             target: aarch64-apple-darwin
             programs: fastmash
             installer: cargo-binstall-aarch64-apple-darwin.zip
