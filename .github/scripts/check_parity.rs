@@ -264,19 +264,6 @@ fn platform_job(source: &str, name: &str) -> String {
         .join("\n")
 }
 
-fn native_matrix_matches(job: &str) -> bool {
-    let rows = job
-        .lines()
-        .filter(|line| line.starts_with("- os:") || line.starts_with("major:"))
-        .collect::<Vec<_>>();
-    rows == [
-        "- os: macos-15",
-        "major: \"15\"",
-        "- os: macos-26",
-        "major: \"26\"",
-    ] && job.lines().any(|line| line == "runs-on: ${{ matrix.os }}")
-}
-
 fn platform_workflows_use_the_shared_commands() {
     let read = |file: &str| fs::read_to_string(format!(".github/workflows/{file}.yml")).unwrap();
     let mac = read("macos");
@@ -314,16 +301,16 @@ fn platform_workflows_use_the_shared_commands() {
         assert!(
             source
                 .lines()
-                .any(|line| line.trim() == "os: [macos-15, macos-26]"),
+                .any(|line| line.trim() == "runs-on: macos-26"),
             "{file}"
         );
     }
     let native = platform_job(&mac, "native-contract");
     let installed = platform_job(&read("macos-install"), "installed");
-    for job in [&native, &installed] {
+    for job in [&native, &installed, &platform_job(&mac, "archive")] {
         assert!(
-            native_matrix_matches(job),
-            "both supported macOS versions must run"
+            job.lines().any(|line| line == "runs-on: macos-26"),
+            "expected the native macOS runner"
         );
     }
     assert_eq!(

@@ -32,8 +32,8 @@ every failed output. Captures remain outside the full volume.
 The research workflow creates an 8 MiB HFS+ disk image, attaches it at a private
 mount point and passes that mount point to the probe. Its exit trap detaches the
 image on failure. Successful execution also detaches it and removes the image.
-It retains setup, calibration, candidate and cleanup observations on macOS 15
-and 26 with the latest stable Rust.
+It retains setup, calibration, candidate and cleanup observations on macOS
+26 with the latest stable Rust.
 
 The corpus driver uses native full-output checks for the retained fault cases.
 This example checks the mechanism separately. It does not change production

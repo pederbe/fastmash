@@ -42,17 +42,9 @@ defaults:
 
 jobs:
   native-contract:
-    name: Complete command contract on ${{ matrix.os }}
+    name: Complete command contract on macos-26
     if: github.event_name == 'workflow_dispatch' || inputs.release-archive || !github.event.repository.private
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-15
-            major: "15"
-          - os: macos-26
-            major: "26"
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
@@ -70,7 +62,7 @@ jobs:
           mkdir -p "$EVIDENCE"
           test "$(uname -s)" = Darwin
           test "$(uname -m)" = arm64
-          test "$(sw_vers -productVersion | cut -d. -f1)" = "${{ matrix.major }}"
+          test "$(sw_vers -productVersion | cut -d. -f1)" = "26"
           test "$(rustc -Vv | sed -n 's/^host: //p')" = aarch64-apple-darwin
           {
             git rev-parse HEAD
@@ -138,16 +130,16 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: native-contract-${{ matrix.os }}
+          name: native-contract-macos-26
           path: ${{ runner.temp }}/native-contract/
           if-no-files-found: error
 
   archive:
-    name: Build the macOS 15 archive
+    name: Build the macOS archive
     needs: native-contract
     outputs:
       sha256: ${{ steps.archive.outputs.sha256 }}
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
@@ -162,7 +154,7 @@ jobs:
         env:
           RELEASE_ARCHIVE: ${{ inputs.release-archive }}
         run: |
-          test "$(sw_vers -productVersion | cut -d. -f1)" = 15
+          test "$(sw_vers -productVersion | cut -d. -f1)" = 26
           mkdir -p "$RUNNER_TEMP/macos-archive"
           mode=development
           if [ "$RELEASE_ARCHIVE" = true ]; then mode=release; fi

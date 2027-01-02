@@ -35,7 +35,7 @@ setup below.
 
 These checks cover application changes. Documentation-only changes use the
 [website checks](#website-checks). Run from the repository root on Linux
-or WSL2. The native macOS development gate below runs on macOS 15 and 26.
+or WSL2. The native macOS development gate below runs on macOS 26.
 
 ```sh
 cargo fmt --all --check                  # formatting
@@ -189,7 +189,7 @@ closed-output-pipe cases, 72 full-output cases and 65 early commands with stdin
 held open, plus 67 held-output observations and three acknowledged late-input
 errors. Regular-file mode records why each other case belongs to the default
 Rust run. Its `--keep-going` and `--evidence-dir` options retain every case's
-disposition and outcome. CI runs this same driver on Linux, native macOS 15 and
+disposition and outcome. CI runs this same driver on Linux, native macOS
 26, and the executable installed from the native archive.
 Pass the current package version with `--expected-version`, as shown above.
 On macOS, the corpus driver uses a private full
@@ -466,11 +466,11 @@ Windows drive: tests are much faster there.
 ## Native macOS development gate
 
 `macos.yml` requires actual `Darwin`, `arm64`, the expected macOS major version
-and the `aarch64-apple-darwin` compiler host. Both `macos-15` and `macos-26` run
+and the `aarch64-apple-darwin` compiler host. The `macos-26` runner checks
 formatting, warnings-denied Clippy and the complete applicable release workspace
 tests. Pull requests run all 3,137 frozen cases with piped input plus the
-ordinary-input cases with regular-file input against the installed archive on
-both systems. Manual and release qualification also run both corpus modes
+ordinary-input cases with regular-file input against the installed archive.
+Manual and release qualification also run both corpus modes
 against the source-built executable, as do calls with installation checks
 disabled. Successful version actions use the explicit development version. Their error and transport expectations stay frozen.
 
@@ -529,10 +529,10 @@ keys, second-header handling, comments, annotated input, whitespace and NUL
 records. Its commands run with only `fastmash` installed. `native_sort` retains
 actual Spill, read-failure and cancellation coverage.
 
-After both source gates pass, one macOS 15 job builds the checksummed development
-archive with a macOS 15 deployment target. Both installation jobs download those
-same bytes, execute the documented method outside the source checkout, and check
-checksum/download failure preservation. They run both corpus modes and the
+After the source checks pass, macOS 26 builds the checksummed development
+archive with a macOS 15 deployment target. The installation job downloads those
+same bytes, runs the documented method outside the source checkout and checks
+checksum/download failure preservation. It runs both corpus modes and the
 ordinary CLI suites through the installed executable, with explicit executable
 overrides. The existing opt-in prepared quantile headers, wide sorted headers
 and migration-example tests also run because their installed-binary prerequisite

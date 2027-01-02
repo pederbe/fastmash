@@ -5,8 +5,8 @@ the development-only boundary in [0010](0010-native-apple-silicon.md) and the
 Linux-only platform scope in [0007](0007-linux-first.md).
 
 Build the macOS executable twice in clean target trees within one hosted run.
-Require identical bytes, package one build, and test that same archive on each
-supported baseline before delivering it. This establishes reproducibility
+Require identical bytes, package one build, and test that same archive on the
+hosted macOS runner before delivery. This establishes reproducibility
 within the run, not identical future builds under different SDK images.
 
 Rebuilding for upload would sever the connection between tested and delivered
