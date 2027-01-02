@@ -136,7 +136,7 @@ jobs:
 
   archive:
     name: Build the macOS archive
-    needs: native-contract
+    if: github.event_name == 'workflow_dispatch' || inputs.release-archive || !github.event.repository.private
     outputs:
       sha256: ${{ steps.archive.outputs.sha256 }}
     runs-on: macos-26

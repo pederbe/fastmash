@@ -191,3 +191,37 @@ if sys.argv[2] in {"--github", "--local"}:
     }.items():
         print(f"{key}={str(selected).lower()}")
 PY
+
+if [[ ${2:-} == --github || ${2:-} == --local ]]; then
+    # Keep feature checks on application changes. Run the profilers themselves
+    # when their entry points, build settings or workflow change.
+    inputs=(crates/cli/{src,tests}/profiling.rs crates/cli/examples/profile-jobs.rs)
+    capture=true
+    if [[ -n ${1:-} ]]; then
+        changed=$(git diff --no-renames --name-only "$1" -- "${inputs[@]}")
+        changed+=$(git diff --no-renames --name-only -G 'hotpath|profiling|profile-jobs' "$1" -- crates/cli/src crates/cli/Cargo.toml)
+        # Ignore unrelated action pins and package versions in shared files.
+        compare_settings() {
+            local before after
+            if [[ ! -f $2 ]] || ! git cat-file -e "$1:$2"; then
+                changed+=$2
+                return
+            fi
+            before=$(git show "$1:$2" | sed -nE "$3")
+            after=$(sed -nE "$3" "$2")
+            if [[ $before != "$after" ]]; then changed+=$2; fi
+        }
+        compare_settings "$1" .github/workflows/ci.yml '/^  profiling:$/,/^  [^ ]/p'
+        compare_settings "$1" Cargo.toml '/^\[profile\.release\]/,/^\[/p'
+        compare_settings "$1" Cargo.toml '/^\[profile\.profiling\]/,/^\[/p'
+        if [[ $2 == --local ]]; then
+            changed+=$(git ls-files --others --exclude-standard -- "${inputs[@]}")
+            changed+=$(git ls-files --others --exclude-standard -z -- crates/cli/src |
+                while IFS= read -r -d '' path; do
+                    grep -lE 'hotpath|profiling' -- "$path" || [[ $? == 1 ]]
+                done)
+        fi
+        if [[ -z $changed ]]; then capture=false; fi
+    fi
+    printf 'capture=%s\n' "$capture"
+fi

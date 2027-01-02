@@ -34,6 +34,7 @@ pub fn select(scope: &str, all: bool, private: bool) -> Plan<'_> {
         value => panic!("Invalid CI flag {name}: {value:?}"),
     };
     let application = flag("application");
+    let capture = flag("capture");
     let configuration = flag("configuration");
     let driver = affected("fastmash-corpus-driver");
     let notices = affected("fastmash-license-notices");
@@ -47,7 +48,7 @@ pub fn select(scope: &str, all: bool, private: bool) -> Plan<'_> {
         ("check", test || configuration),
         ("test", test),
         ("licenses", flag("license_inputs") || test),
-        ("profiling", application),
+        ("profiling", application || capture),
         ("windows-backend", windows),
         ("windows-archive", windows),
         ("native", flag("macos_inputs") || native),
@@ -67,6 +68,7 @@ pub fn select(scope: &str, all: bool, private: bool) -> Plan<'_> {
         ("launchers", !application && launchers),
         ("corpus", application || driver),
         ("browser", flag("browser")),
+        ("capture", capture),
         ("install_docs", flag("install_docs")),
     ]);
     assert!(fields.is_empty(), "Unknown CI selectors: {fields:?}");

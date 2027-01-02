@@ -77,6 +77,7 @@ fn plan(scope: &str, all: bool) -> Vec<String> {
     select(jobs["windows-backend"], "CI Windows");
     select(steps["corpus"], "CI static-linux");
     select(jobs["profiling"], "CI profiling");
+    select(steps["capture"], "CI profiling captures");
     select(jobs["packages-repository"], "CI package-publication");
     select(jobs["locale"], "CI ICU versions");
     select(jobs["homebrew"], "CI homebrew");
@@ -145,6 +146,10 @@ mod tests {
     #[test]
     fn independent_checks_combine_without_a_workspace_fallback() {
         assert_eq!(
+            plan(&scope("", &["capture"]), false),
+            ["website", "CI profiling", "CI profiling captures"]
+        );
+        assert_eq!(
             plan(&scope("", &["homebrew"]), false),
             ["website", "CI homebrew"]
         );
@@ -202,6 +207,7 @@ mod tests {
             "website",
             "install-docs",
             "browser",
+            "CI profiling captures",
         ] {
             assert!(checks.iter().any(|check| check == name), "{name}");
         }

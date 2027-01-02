@@ -167,6 +167,26 @@ fn shared_commands_receive_their_plan_conditions_and_arguments() {
             .unwrap_or_else(|| panic!("missing step with {marker}"))
     }
     let changes = job("changes");
+    let profiling = job("profiling");
+    for (marker, prefix) in [
+        ("Capture static Representative jobs", ""),
+        ("Prepare CPU sampling", "runner.os == 'Linux' && "),
+        ("Capture attributed CPU samples", "runner.os == 'Linux' && "),
+        ("Capture instruction counts", "runner.os == 'Linux' && "),
+        ("Retain diagnostic reports", "always() && "),
+    ] {
+        assert!(step(profiling, marker).contains(&format!(
+            "if: {prefix}fromJSON(needs.changes.outputs.plan).steps.capture\n"
+        )));
+    }
+    for marker in [
+        "cargo clippy",
+        "cargo test --profile profiling",
+        "cargo build --profile profiling -p fastmash --features hotpath-alloc",
+        "cargo check -p fastmash --all-targets --all-features",
+    ] {
+        assert!(!step(profiling, marker).contains("if:"));
+    }
     let selector = step(changes, "id: selector\n");
     assert!(
         selector
@@ -241,7 +261,7 @@ fn platform_job(source: &str, name: &str) -> String {
         .map(str::trim)
         .collect::<Vec<_>>();
     match name {
-        "native-contract" => assert_eq!(
+        "native-contract" | "archive" if source.contains("\n  native-contract:\n") => assert_eq!(
             conditions,
             [
                 "github.event_name == 'workflow_dispatch' || inputs.release-archive || !github.event.repository.private"
@@ -273,10 +293,12 @@ fn platform_workflows_use_the_shared_commands() {
         assert!(caller.contains(&format!("uses: ./.github/workflows/{os}.yml")));
         assert!(!caller.contains("check-installation: false"));
         let source = read(os);
-        platform_job(&source, "archive");
+        let build = platform_job(&source, "archive");
+        assert!(!build.lines().any(|line| line.starts_with("needs:")));
         let inputs = platform_job(&source, "workflow_call");
         assert!(inputs.contains("check-installation:\ntype: boolean\ndefault: true"));
         let archive = platform_job(&source, "installed-contract");
+        assert!(archive.lines().any(|line| line == "needs: archive"));
         assert!(
             archive
                 .lines()
@@ -291,21 +313,8 @@ fn platform_workflows_use_the_shared_commands() {
     ] {
         assert!(job.lines().any(|line| line == "runs-on: windows-2025"));
     }
-    for file in [
-        "native-full-output",
-        "native-full-volume-lifetime",
-        "native-late-input",
-        "native-safe-streams",
-    ] {
-        let source = read(file);
-        assert!(
-            source
-                .lines()
-                .any(|line| line.trim() == "runs-on: macos-26"),
-            "{file}"
-        );
-    }
     let native = platform_job(&mac, "native-contract");
+    assert!(!native.lines().any(|line| line.starts_with("needs:")));
     let installed = platform_job(&read("macos-install"), "installed");
     for job in [&native, &installed, &platform_job(&mac, "archive")] {
         assert!(

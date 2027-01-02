@@ -141,6 +141,28 @@ local_parity tools/icu-exemplars/src/main.rs deny.toml
 local_parity crates/driver/src/new.rs crates/helper/src/new.rs
 local_parity release/macos-archive.sh scripts/test_docs.mjs
 local_parity crates/app/src/new.rs
+local_parity crates/cli/src/profiling.rs crates/helper/src/new.rs
+
+for path in crates/cli/{src,tests}/profiling.rs crates/cli/examples/profile-jobs.rs; do
+  change "$path"
+  expect capture=true
+done
+change crates/app/src/lib.rs
+expect application=true capture=false
+printf '  helpers:\n    uses: taiki-e/install-action@updated\n' > .github/workflows/ci.yml
+expect capture=false
+printf '  profiling:\n    runs-on: ubuntu-latest\n' > .github/workflows/ci.yml
+expect capture=true
+printf '\n[workspace.package]\nversion = "1.1.0"\n' >> Cargo.toml
+expect capture=false
+printf '\n[profile.release]\nlto = true\n[profile.profiling]\ndebug = true\n' >> Cargo.toml
+expect capture=true
+mkdir -p crates/cli/src
+printf '#[cfg(feature = "hotpath")]\n' > crates/cli/src/main.rs
+git add crates/cli/src/main.rs
+expect capture=true
+git mv .github/workflows/ci.yml .github/workflows/other.yml
+expect capture=true
 
 # Check both inclusion and exclusion for changes with a single owner.
 change crates/helper/README.md
