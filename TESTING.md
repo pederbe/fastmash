@@ -646,9 +646,10 @@ npm run test:docs
 Use mdBook 0.5.4, as pinned by `scripts/build_site.sh`. Rebuild the book before
 running the site builder again, since the builder transforms the generated HTML.
 
-The KaTeX and lodash-es overrides in `package.json` select patched releases
-excluded by the diagram tool's dependency ranges. Keep compatible ranges and
-remove overrides when the upstream tree resolves patched versions without them.
+The overrides in `package.json` select patched releases of KaTeX and lodash-es
+for the diagram tools and ws for Wrangler's Miniflare dependency. Keep compatible
+ranges and remove overrides when the upstream tree resolves patched versions
+without them.
 
 Website-only changes use the website build, link checks, browser checks and
 preview rendering instead of the application, profiling or native installation
