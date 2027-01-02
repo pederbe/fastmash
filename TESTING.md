@@ -529,7 +529,7 @@ keys, second-header handling, comments, annotated input, whitespace and NUL
 records. Its commands run with only `fastmash` installed. `native_sort` retains
 actual Spill, read-failure and cancellation coverage.
 
-After the source checks pass, macOS 26 builds the checksummed development
+While the source checks run, macOS 26 builds the checksummed development
 archive with a macOS 15 deployment target. The installation job downloads those
 same bytes, runs the documented method outside the source checkout and checks
 checksum/download failure preservation. It runs both corpus modes and the

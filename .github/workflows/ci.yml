@@ -192,11 +192,12 @@ jobs:
       - run: cargo test --profile profiling -p fastmash --features hotpath-alloc --test profiling --locked
       - run: cargo build --profile profiling -p fastmash --features hotpath-alloc --bin fastmash --example profile-jobs --locked
       - name: Capture static Representative jobs
+        if: fromJSON(needs.changes.outputs.plan).steps.capture
         shell: bash
         run: target/profiling/examples/profile-jobs "$RUNNER_TEMP/fastmash-profiling"
       - run: cargo check -p fastmash --all-targets --all-features --locked
       - name: Prepare CPU sampling on the disposable Linux runner
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && fromJSON(needs.changes.outputs.plan).steps.capture
         shell: bash
         run: |
           curl -fsSL --proto '=https' -o "$RUNNER_TEMP/samply.tar.xz" https://github.com/mstange/samply/releases/download/samply-v0.13.1/samply-x86_64-unknown-linux-gnu.tar.xz
@@ -206,14 +207,14 @@ jobs:
           cargo install hotpath --version 0.34.0 --bin hotpath-samply --no-default-features --locked
           sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.yama.ptrace_scope=0 kernel.kptr_restrict=0
       - name: Capture attributed CPU samples
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && fromJSON(needs.changes.outputs.plan).steps.capture
         shell: bash
         run: |
           cargo build --profile profiling -p fastmash --features hotpath-cpu --bin fastmash --example profile-jobs --locked
           setsid -w target/profiling/examples/profile-jobs "$RUNNER_TEMP/fastmash-cpu" decimal
           jq -e '.functions_cpu.attributed_samples > 0' "$RUNNER_TEMP/fastmash-cpu/decimal.json"
       - name: Capture instruction counts
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && fromJSON(needs.changes.outputs.plan).steps.capture
         shell: bash
         run: |
           sudo apt-get update -q
@@ -231,7 +232,7 @@ jobs:
           jq -e '.functions_icount.data | any(.total | tonumber > 0)' "$capture/report.json"
           jq -e '.functions_timing == null' "$capture/report.json"
       - name: Retain diagnostic reports
-        if: always()
+        if: always() && fromJSON(needs.changes.outputs.plan).steps.capture
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: profiling-${{ matrix.os }}
@@ -331,7 +332,7 @@ jobs:
             (.changes.outputs.plan | fromjson) as $plan |
             $plan.jobs as $selected |
             if ($plan.steps | keys) != [
-              "application", "browser", "corpus", "install_docs",
+              "application", "browser", "capture", "corpus", "install_docs",
               "launchers", "tooling", "verification"
             ] or any($plan.steps[]; type != "boolean") then
               error("Invalid or missing check steps")

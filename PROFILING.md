@@ -180,6 +180,11 @@ Valgrind changes execution time. Use an ordinary build for performance claims.
 
 ## Validation and measurements
 
+Application pull requests build and test profiling support on Linux and macOS.
+To collect diagnostic reports, run the CI workflow manually. CI also captures
+reports for changes to profiling code and instrumentation, its tests, the
+example driver, profiling build settings and the profiling job itself.
+
 Run the ordinary application and website checks in [TESTING.md](TESTING.md).
 Also check the profiling configuration on Linux and native macOS:
 

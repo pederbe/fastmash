@@ -464,7 +464,7 @@ fn required_ci_enforces_selected_jobs() {
                success: &str,
                override_result: Option<(&str, &str)>| {
         let flags = flags.split_whitespace().collect::<BTreeSet<_>>();
-        let mut scope = "application configuration linux_inputs macos_inputs windows_inputs license_inputs homebrew locale packages_repository binstall browser install_docs".split_whitespace().map(|name| {
+        let mut scope = "application configuration linux_inputs macos_inputs windows_inputs license_inputs homebrew locale packages_repository binstall browser install_docs capture".split_whitespace().map(|name| {
             format!("{name}={}\n", flags.contains(name))
         }).collect::<String>();
         scope.push_str(&format!("packages={packages}\n"));
@@ -521,6 +521,10 @@ fn required_ci_enforces_selected_jobs() {
     for (flags, success) in [
         ("", "changes documentation"),
         ("configuration", "changes documentation check"),
+        (
+            "configuration capture",
+            "changes documentation check profiling",
+        ),
         (
             "license_inputs locale",
             "changes documentation licenses locale",
